@@ -8,17 +8,28 @@ import AppFooter from "./AppFooter.vue";
 import ProviderNavigation from "./ProviderNavigation.vue";
 import { settingsNavigation } from "../data/settingsNavigation";
 import { builtinProviderCatalog } from "../data/providerCatalog";
+import { githubRepositoryUrl, isDesktopApp, openGithubRepository } from "../api/app";
 
+const emit = defineEmits<{ githubFailed: [] }>();
 const { t } = useI18n();
 const route = useRoute();
 const inSettings = computed(() => route.path.startsWith("/settings/"));
+
+async function openGithub(event: MouseEvent) {
+  if (!isDesktopApp()) return;
+  event.preventDefault();
+  try { await openGithubRepository(); }
+  catch { emit("githubFailed"); }
+}
 </script>
 
 <template>
   <aside class="app-sidebar">
-    <RouterLink to="/" class="sidebar-brand" :aria-label="t('navigation.dashboard')">
+    <a :href="githubRepositoryUrl" target="_blank" rel="noopener noreferrer" class="sidebar-brand"
+      :title="t('settings.version.github')" @click="openGithub">
       <img :src="appIcon" alt="" /><span>{{ t('common.appName') }}</span>
-    </RouterLink>
+      <span class="visually-hidden"> · {{ t('settings.version.github') }}</span>
+    </a>
     <!-- 不占高度的宽度基准：内置中英文名称 + 图标、间距、手柄和内边距。 -->
     <div class="sidebar-width-guide" aria-hidden="true">
       <template v-for="provider in builtinProviderCatalog" :key="provider.id">
@@ -49,6 +60,8 @@ const inSettings = computed(() => route.path.startsWith("/settings/"));
 .app-sidebar { display: flex; flex-direction: column; min-height: 0; padding: 0 12px 14px; background: var(--surface-sidebar); border-right: 1px solid var(--border); }
 .sidebar-brand { display: flex; align-items: center; gap: 8px; padding: 0 8px; height: var(--app-heading-height); margin-bottom: 12px; color: var(--text-primary); font-size: 14px; line-height: 1.4; font-weight: 600; text-decoration: none; flex-shrink: 0; }
 .sidebar-brand img { width: 24px; height: 24px; }
+.sidebar-brand:hover span { text-decoration: underline; }
+.sidebar-brand:focus-visible { border-radius: 8px; outline: 2px solid var(--blue-text); outline-offset: -2px; }
 .sidebar-width-guide { height: 0; width: max-content; padding-inline: 34px; overflow: hidden; visibility: hidden; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .sidebar-width-guide span { display: block; }
 .sidebar-nav { display: grid; gap: 5px; }

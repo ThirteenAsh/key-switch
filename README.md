@@ -23,7 +23,7 @@
   <a href="https://github.com/ThirteenAsh/key-switch/network/members">
     <img src="https://img.shields.io/github/forks/ThirteenAsh/key-switch?style=flat-square&label=forks" alt="GitHub Forks" />
   </a>
-  <img src="https://img.shields.io/badge/version-1.1.2-f59e0b?style=flat-square" alt="版本 1.1.2" />
+  <img src="https://img.shields.io/badge/version-1.2.0-f59e0b?style=flat-square" alt="版本 1.2.0" />
   <img src="https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/Vue-3-42b883?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3" />
   <img src="https://img.shields.io/badge/Rust-2021-f46623?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021" />
@@ -46,7 +46,13 @@ Key Switch 是一个本地 API Key 管理桌面应用，用于集中管理不同
 
 [查看开发文档](./docs/development.md)
 
+#### 使用教程
+
+[查看教程](https://bytecraft.com.cn/articles/76)
+
 
 #### 开源协议及帮助
 
 MIT，欢迎发布 issues 以及 PR
+
+因为作者本人无法做到订阅所有 AI 套餐，因此不能100%保证所有供应商的功能正确，请在发现 bug 后及时提交 issue。感谢支持！

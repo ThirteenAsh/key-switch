@@ -593,16 +593,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   word-break: break-all;
 }
 
-.key-disclosure {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0;
-  padding: 8px 10px 0;
-  color: var(--text-subtle);
-  font-size: 11px;
-}
-
 /* 状态徽标 (Status Badge) */
 .status-badge {
   display: inline-flex;

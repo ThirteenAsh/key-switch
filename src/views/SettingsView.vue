@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from "vue";
 import { storeToRefs } from "pinia";
 import { useRoute } from "vue-router";
 import { settingsNavigation } from "../data/settingsNavigation";
-import { FileClock, FolderOpen, Languages, Palette, RefreshCw, Trash2 } from "@lucide/vue";
+import { BookOpen, FileClock, FolderOpen, Languages, Palette, RefreshCw, Trash2 } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import githubIcon from "../assets/icons8-github.svg";
@@ -14,7 +14,7 @@ import AppSelect from "../components/ui/AppSelect.vue";
 import type { AppSelectOption } from "../components/ui/AppSelect.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import UpdateAvailableDialog from "../components/UpdateAvailableDialog.vue";
-import { clearLogs, getAppInfo, openDataDirectory as openAppDataDirectory, openLogDirectory as openAppLogDirectory } from "../api/app";
+import { clearLogs, getAppInfo, openDataDirectory as openAppDataDirectory, openGithubRepository, openLogDirectory as openAppLogDirectory, openUsageGuide } from "../api/app";
 import type { UpdateInfo } from "../api/app";
 import { useUpdateStore } from "../stores/update";
 import { isThemePreference, useSettingsStore } from "../stores/settings";
@@ -88,8 +88,13 @@ async function confirmClearLogs() {
 }
 
 async function openGithub() {
-  try { await openUrl("https://github.com/ThirteenAsh/key-switch"); }
+  try { await openGithubRepository(); }
   catch { notify(t("settings.version.githubFailed")); }
+}
+
+async function openGuide() {
+  try { await openUsageGuide(); }
+  catch { notify(t("settings.version.guideFailed")); }
 }
 
 async function checkForUpdates() {
@@ -238,6 +243,18 @@ onMounted(async () => {
           <AppButton variant="primary" size="sm" :loading="checkingForUpdates" :disabled="updateBusy" @click="checkForUpdates">
             <RefreshCw :size="14" :stroke-width="2" />
             {{ t("settings.version.checkUpdates") }}
+          </AppButton>
+        </div>
+      </article>
+
+      <article v-if="category.id === 'about'" class="settings-card" aria-labelledby="usage-guide-title">
+        <div class="settings-heading">
+          <BookOpen :size="18" :stroke-width="1.8" aria-hidden="true" />
+          <h2 id="usage-guide-title">{{ t("settings.version.guide") }}</h2>
+        </div>
+        <div class="settings-value">
+          <AppButton variant="secondary" size="sm" aria-describedby="usage-guide-title" @click="openGuide">
+            {{ t("common.open") }}
           </AppButton>
         </div>
       </article>

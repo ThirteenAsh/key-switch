@@ -3,10 +3,11 @@ import { computed, ref, watch } from "vue";
 import { Check, ImagePlus, Plus, Trash2, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import AppButton from "./ui/AppButton.vue";
+import EnvironmentVariableNameField from "./ui/EnvironmentVariableNameField.vue";
 import ProviderValidationFields from "./ProviderValidationFields.vue";
 import { builtinProviderCatalog, getBuiltinProviderName } from "../data/providerCatalog";
 import { effectiveLocale } from "../i18n";
-import type { ProviderSummary, ProviderValidation } from "../types/domain";
+import type { CustomProviderInput, ProviderSummary, ProviderValidation } from "../types/domain";
 import { createEmptyValidation, normalizeProviderValidation, validateProviderValidation } from "../utils/providerValidation";
 
 const props = defineProps<{
@@ -17,14 +18,16 @@ const { t } = useI18n();
 
 const emit = defineEmits<{
   close: [];
-  addBuiltin: [providerId: string];
-  addCustom: [name: string, platformUrl: string, logo: string | undefined, validation: ProviderValidation];
+  addBuiltin: [providerId: string, environmentVariableName?: string];
+  addCustom: [input: CustomProviderInput];
 }>();
 
 const mode = ref<"builtin" | "custom">("builtin");
 const selectedProviderId = ref("");
+const builtinEnvironmentVariableName = ref("");
 const customName = ref("");
 const customPlatformUrl = ref("");
+const customEnvironmentVariableName = ref("");
 const customLogo = ref("");
 const customValidation = ref<ProviderValidation>(createEmptyValidation());
 const avatarInput = ref<HTMLInputElement | null>(null);
@@ -43,8 +46,10 @@ watch(() => props.open, (isOpen) => {
   if (!isOpen) return;
   error.value = "";
   selectedProviderId.value = "";
+  builtinEnvironmentVariableName.value = "";
   customName.value = "";
   customPlatformUrl.value = "";
+  customEnvironmentVariableName.value = "";
   customLogo.value = "";
   customValidation.value = createEmptyValidation();
   if (avatarInput.value) avatarInput.value.value = "";
@@ -56,7 +61,7 @@ function submitBuiltin() {
     error.value = t("providerDialog.errors.selectBuiltin");
     return;
   }
-  emit("addBuiltin", selectedProviderId.value);
+  emit("addBuiltin", selectedProviderId.value, builtinEnvironmentVariableName.value.trim() || undefined);
 }
 
 function submitCustom() {
@@ -70,7 +75,13 @@ function submitCustom() {
     error.value = t(`providerDialog.errors.${validationError}`);
     return;
   }
-  emit("addCustom", name, ensureHttpsPrefix(), customLogo.value || undefined, normalizeProviderValidation(customValidation.value));
+  emit("addCustom", {
+    name,
+    platformUrl: ensureHttpsPrefix(),
+    logo: customLogo.value || undefined,
+    validation: normalizeProviderValidation(customValidation.value),
+    environmentVariableName: customEnvironmentVariableName.value.trim() || undefined,
+  });
 }
 
 function ensureHttpsPrefix() {
@@ -164,22 +175,25 @@ function removeAvatar() {
           <!-- 窗口内容区：绝对尺寸锁定，零晃动零跳跃 -->
           <div class="dialog-body">
             <Transition name="tab-crossfade" mode="out-in">
-              <div v-if="mode === 'builtin'" key="builtin" class="tab-pane provider-scroll-wrap">
-                <div class="provider-option-grid">
-                  <button
-                    v-for="provider in availableProviders"
-                    :key="provider.id"
-                    class="provider-option"
-                    :class="{ selected: selectedProviderId === provider.id, configured: provider.configured }"
-                    :disabled="provider.configured"
-                    type="button"
-                    @click="selectedProviderId = provider.id; error = ''"
-                  >
-                    <img :src="provider.logo" :alt="t('common.providerIconAlt', { name: provider.name })" />
-                    <span class="provider-title">{{ provider.name }}</span>
-                    <Check v-if="provider.configured" :size="13" :stroke-width="2.5" class="configured-check" :aria-label="t('providerDialog.configured')" />
-                  </button>
+              <div v-if="mode === 'builtin'" key="builtin" class="tab-pane builtin-provider-pane">
+                <div class="provider-scroll-wrap">
+                  <div class="provider-option-grid">
+                    <button
+                      v-for="provider in availableProviders"
+                      :key="provider.id"
+                      class="provider-option"
+                      :class="{ selected: selectedProviderId === provider.id, configured: provider.configured }"
+                      :disabled="provider.configured"
+                      type="button"
+                      @click="selectedProviderId = provider.id; builtinEnvironmentVariableName = ''; error = ''"
+                    >
+                      <img :src="provider.logo" :alt="t('common.providerIconAlt', { name: provider.name })" />
+                      <span class="provider-title">{{ provider.name }}</span>
+                      <Check v-if="provider.configured" :size="13" :stroke-width="2.5" class="configured-check" :aria-label="t('providerDialog.configured')" />
+                    </button>
+                  </div>
                 </div>
+                <EnvironmentVariableNameField v-if="selectedProviderId" v-model="builtinEnvironmentVariableName" use-preset-when-empty />
               </div>
 
               <div v-else key="custom" class="tab-pane custom-provider-form">
@@ -230,6 +244,7 @@ function removeAvatar() {
                     @blur="ensureHttpsPrefix"
                   />
                 </div>
+                <EnvironmentVariableNameField v-model="customEnvironmentVariableName" />
                 <ProviderValidationFields v-model="customValidation" />
               </div>
             </Transition>
@@ -399,6 +414,9 @@ function removeAvatar() {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
 }
+
+.builtin-provider-pane { display: flex; flex-direction: column; gap: 10px; padding-inline: 4px; }
+.builtin-provider-pane .provider-scroll-wrap { flex: 1; min-height: 0; }
 
 .provider-scroll-wrap::-webkit-scrollbar {
   width: 5px;
@@ -574,7 +592,8 @@ function removeAvatar() {
   font-weight: 400;
 }
 
-.custom-provider-form input {
+.custom-provider-form input,
+.provider-config-dialog :deep(.environment-name-input) {
   height: 42px;
   padding: 0 13px;
   color: var(--text-primary);
@@ -586,12 +605,14 @@ function removeAvatar() {
   transition: background 0.15s ease, box-shadow 0.15s ease;
 }
 
-.custom-provider-form input::placeholder {
+.custom-provider-form input::placeholder,
+.provider-config-dialog :deep(.environment-name-input)::placeholder {
   color: var(--text-subtle);
   font-size: 12.5px;
 }
 
-.custom-provider-form input:focus {
+.custom-provider-form input:focus,
+.provider-config-dialog :deep(.environment-name-input):focus {
   background: var(--surface-raised);
   box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.2), 0 2px 8px rgba(15, 23, 42, 0.04);
 }

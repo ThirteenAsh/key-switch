@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ApiKeySummary, ProviderSummary, UpdateProviderInput } from "../types/domain";
 import type { AppErrorPayload } from "../i18n/errors";
 
@@ -109,14 +110,37 @@ export const checkForAppUpdates = (networkMode: UpdateNetworkMode = "auto", oper
 export const installAppUpdate = (releaseTag: string, networkMode: UpdateNetworkMode = "auto", operationId?: string) => desktopInvoke<void>("install_update", { releaseTag, networkMode, operationId });
 export const openDataDirectory = () => desktopInvoke<void>("open_data_directory");
 export const openLogDirectory = () => desktopInvoke<void>("open_log_directory");
+export const githubRepositoryUrl = "https://github.com/ThirteenAsh/key-switch";
+export const openGithubRepository = () => openUrl(githubRepositoryUrl);
+export async function openUsageGuide(): Promise<void> {
+  const url = "https://bytecraft.com.cn/articles/76";
+  if (isDesktopApp()) {
+    await openUrl(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
 export const clearLogs = () => desktopInvoke<void>("clear_logs");
-export const createProvider = (input: Omit<ProviderSummary, "keys" | "validationSupported">) => desktopInvoke<ProviderSummary>("create_provider", { input });
+export const createProvider = (input: Omit<ProviderSummary, "keys" | "validationSupported" | "environmentVariableName" | "environmentVariableSupported">
+  & { environmentVariableName?: string }) => desktopInvoke<ProviderSummary>("create_provider", { input });
 export const updateProvider = (input: UpdateProviderInput) => desktopInvoke<ProviderSummary>("update_provider", { input });
 export const deleteProvider = (providerId: string) => desktopInvoke<void>("delete_provider", { providerId });
 export const reorderProviders = (providerIds: string[]) => desktopInvoke<void>("reorder_providers", { providerIds });
 export const createApiKey = (input: { providerId: string; remark: string; value: string }) => desktopInvoke<ApiKeySummary>("create_api_key", { input });
 export const updateApiKey = (input: { id: string; remark: string; value: string }) => desktopInvoke<ApiKeySummary>("update_api_key", { input });
 export const copyApiKey = (keyId: string) => desktopInvoke<void>("copy_api_key", { keyId });
+export const setApiKeyEnvironmentVariable = (input: {
+  providerId: string;
+  keyId: string;
+  variableName?: string;
+  confirmedOverwriteName?: string;
+}) => desktopInvoke<{ name: string; overwriteRequired: boolean }>("set_api_key_environment_variable", { ...input });
+export const removeApiKeyEnvironmentVariable = (providerId: string, keyId: string, variableName: string) =>
+  desktopInvoke<void>("remove_api_key_environment_variable", { providerId, keyId, variableName });
+export const getProviderEnvironmentStatus = (providerId: string) => desktopInvoke<{
+  hasValue: boolean;
+  matchingKeyIds: string[];
+}>("get_provider_environment_status", { providerId });
 export const deleteApiKey = (keyId: string) => desktopInvoke<void>("delete_api_key", { keyId });
 export const checkApiKey = (providerId: string, keyId: string) => desktopInvoke<ApiKeySummary>("check_api_key", { providerId, keyId });
 export const checkProviderKeys = (providerId: string) => desktopInvoke<ApiKeySummary[]>("check_provider_keys", { providerId });
