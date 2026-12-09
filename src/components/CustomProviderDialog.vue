@@ -3,9 +3,10 @@ import { ref, watch } from "vue";
 import { Plus, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import AppButton from "./ui/AppButton.vue";
+import EnvironmentVariableNameField from "./ui/EnvironmentVariableNameField.vue";
 import ProviderAvatarField from "./ui/ProviderAvatarField.vue";
 import ProviderValidationFields from "./ProviderValidationFields.vue";
-import type { ProviderValidation } from "../types/domain";
+import type { CustomProviderInput, ProviderValidation } from "../types/domain";
 import { createEmptyValidation, normalizeProviderValidation, validateProviderValidation } from "../utils/providerValidation";
 
 const props = defineProps<{ open: boolean }>();
@@ -13,11 +14,12 @@ const { t } = useI18n();
 
 const emit = defineEmits<{
   close: [];
-  add: [payload: { name: string; platformUrl: string; logo?: string; validation: ProviderValidation }];
+  add: [payload: CustomProviderInput];
 }>();
 
 const name = ref("");
 const platformUrl = ref("");
+const environmentVariableName = ref("");
 const logo = ref("");
 const readingLogo = ref(false);
 const validation = ref<ProviderValidation>(createEmptyValidation());
@@ -27,6 +29,7 @@ watch(() => props.open, (isOpen) => {
   if (!isOpen) return;
   name.value = "";
   platformUrl.value = "";
+  environmentVariableName.value = "";
   logo.value = "";
   validation.value = createEmptyValidation();
   error.value = "";
@@ -67,7 +70,11 @@ function submit() {
     return;
   }
 
-  emit("add", { name: normalizedName, platformUrl: normalizedPlatformUrl, logo: logo.value || undefined, validation: normalizeProviderValidation(validation.value) });
+  emit("add", {
+    name: normalizedName, platformUrl: normalizedPlatformUrl, logo: logo.value || undefined,
+    validation: normalizeProviderValidation(validation.value),
+    environmentVariableName: environmentVariableName.value.trim() || undefined,
+  });
 }
 </script>
 
@@ -98,6 +105,7 @@ function submit() {
               <input v-model="platformUrl" type="text" inputmode="url" placeholder="https://platform.example.com" autocomplete="url" @blur="ensureHttpsPrefix" />
             </label>
 
+            <EnvironmentVariableNameField v-model="environmentVariableName" />
             <ProviderValidationFields v-model="validation" />
 
             <p v-if="error" class="form-error" role="alert">{{ error }}</p>
@@ -147,7 +155,8 @@ function submit() {
 .custom-provider-dialog label { display: grid; gap: 7px; }
 .field-label { color: var(--text-strong); font-size: 13px; font-weight: 600; }
 
-.custom-provider-dialog input:not([type="file"]) {
+.custom-provider-dialog input:not([type="file"]),
+.custom-provider-dialog :deep(.environment-name-input) {
   height: 42px;
   padding: 0 13px;
   color: var(--text-primary);
@@ -159,7 +168,8 @@ function submit() {
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
-.custom-provider-dialog input:not([type="file"]):focus {
+.custom-provider-dialog input:not([type="file"]):focus,
+.custom-provider-dialog :deep(.environment-name-input):focus {
   border-color: #38bdf8;
   background: var(--surface-raised);
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);

@@ -1,7 +1,7 @@
 <template>
   <div class="app-shell">
     <div class="app-body">
-      <AppSidebar />
+      <AppSidebar @github-failed="notify(t('settings.version.githubFailed'))" />
       <main class="page-content">
         <RouterView v-slot="{ Component, route }">
           <Transition name="page-fade" mode="out-in">

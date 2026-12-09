@@ -31,15 +31,26 @@ export interface ProviderSummary {
   logo?: string | null;
   kind: "builtin" | "custom";
   platformUrl?: string;
+  environmentVariableName: string | null;
+  environmentVariableSupported: boolean;
   validation: ProviderValidation;
   validationSupported: boolean;
   keys: ApiKeySummary[];
+}
+
+export interface CustomProviderInput {
+  name: string;
+  platformUrl: string;
+  logo?: string;
+  validation: ProviderValidation;
+  environmentVariableName?: string;
 }
 
 export interface UpdateProviderInput {
   id: string;
   name: string;
   platformUrl?: string;
+  environmentVariableName?: string;
   validation: ProviderValidation;
   logoUpdate?: { action: "replace"; dataUrl: string } | { action: "remove" };
 }

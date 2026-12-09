@@ -8,7 +8,7 @@ import CustomProviderDialog from "../components/CustomProviderDialog.vue";
 import ProviderEditDialog from "../components/ProviderEditDialog.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import { useDashboardStore } from "../stores/dashboard";
-import type { ProviderSummary, ProviderValidation, UpdateProviderInput } from "../types/domain";
+import type { CustomProviderInput, ProviderSummary, UpdateProviderInput } from "../types/domain";
 import { translateAppError } from "../i18n/errors";
 
 const store = useDashboardStore();
@@ -34,7 +34,7 @@ function openProviderConfiguration(provider: ProviderSummary) {
   editDialogOpen.value = true;
 }
 
-async function addCustomProvider(payload: { name: string; platformUrl: string; logo?: string; validation: ProviderValidation }) {
+async function addCustomProvider(payload: CustomProviderInput) {
   try {
     if (!await store.addCustomProvider(payload)) {
       notice.value = t("providers.notices.addFailed");

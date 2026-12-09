@@ -1,8 +1,8 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { builtinProviderCatalog, getBuiltinProviderName } from "../data/providerCatalog";
-import { checkApiKey, checkProviderKeys, createApiKey, createProvider, deleteApiKey, deleteProvider, listProviders, reorderProviders, updateApiKey, updateProvider } from "../api/app";
-import type { ProviderSummary, ProviderValidation, UpdateProviderInput } from "../types/domain";
+import { checkApiKey, checkProviderKeys, createApiKey, createProvider, deleteApiKey, deleteProvider, listProviders, reorderProviders, setApiKeyEnvironmentVariable, updateApiKey, updateProvider } from "../api/app";
+import type { CustomProviderInput, ProviderSummary, UpdateProviderInput } from "../types/domain";
 import type { AppLocale } from "../i18n/locale";
 
 export const useDashboardStore = defineStore("dashboard", () => {
@@ -28,7 +28,7 @@ export const useDashboardStore = defineStore("dashboard", () => {
     catch (error) { loadError.value = error; throw error; }
     finally { loading.value = false; }
   }
-  async function addBuiltinProvider(id: string, locale: AppLocale) {
+  async function addBuiltinProvider(id: string, locale: AppLocale, environmentVariableName?: string) {
     const provider = builtinProviderCatalog.find((item) => item.id === id);
     if (!provider || providers.value.some((item) => item.id === id)) return false;
     providers.value.push(await createProvider({
@@ -39,16 +39,22 @@ export const useDashboardStore = defineStore("dashboard", () => {
       logo: provider.logo,
       kind: "builtin",
       platformUrl: provider.platformUrl,
+      environmentVariableName,
       validation: { mode: "none" },
     }));
     selectedProviderId.value = id;
     return true;
   }
-  async function addCustomProvider(input: { name: string; platformUrl: string; logo?: string; validation: ProviderValidation }) {
-    const { name, platformUrl, logo, validation } = input;
+  async function addCustomProvider(input: CustomProviderInput) {
+    const { name, platformUrl, logo, validation, environmentVariableName } = input;
     const normalized = name.trim(); if (!normalized || providers.value.some((p) => p.name === normalized)) return false;
     const id = `custom-${crypto.randomUUID()}`;
-    providers.value.push(await createProvider({ id, name: normalized, abbreviation: normalized.slice(0, 2).toUpperCase(), tone: "gray", kind: "custom", platformUrl: platformUrl.trim() || undefined, logo, validation })); selectedProviderId.value = id; return true;
+    providers.value.push(await createProvider({
+      id, name: normalized, abbreviation: normalized.slice(0, 2).toUpperCase(), tone: "gray", kind: "custom",
+      platformUrl: platformUrl.trim() || undefined, logo, validation, environmentVariableName,
+    }));
+    selectedProviderId.value = id;
+    return true;
   }
   async function updateProviderConfiguration(input: UpdateProviderInput) {
     // 检测命令会保存读取时的供应商快照，配置保存需要等已有检测完成。
@@ -85,6 +91,14 @@ export const useDashboardStore = defineStore("dashboard", () => {
   async function addKey(input: { providerId: string; remark: string; value: string }) { const key = await createApiKey(input); const provider = providers.value.find((p) => p.id === input.providerId); if (provider) provider.keys.push(key); }
   async function replaceKey(providerId: string, input: { id: string; remark: string; value: string }) { const updated = await updateApiKey(input); const provider = providers.value.find((p) => p.id === providerId); const index = provider?.keys.findIndex((key) => key.id === input.id) ?? -1; if (provider && index >= 0) provider.keys[index] = updated; }
   async function deleteKey(providerId: string, keyId: string) { await deleteApiKey(keyId); const provider = providers.value.find((p) => p.id === providerId); if (provider) provider.keys = provider.keys.filter((key) => key.id !== keyId); }
+  async function writeEnvironmentVariable(input: Parameters<typeof setApiKeyEnvironmentVariable>[0]) {
+    const result = await setApiKeyEnvironmentVariable(input);
+    if (!result.overwriteRequired) {
+      const provider = providers.value.find((item) => item.id === input.providerId);
+      if (provider) provider.environmentVariableName = result.name;
+    }
+    return result;
+  }
   function runKeyCheck<T>(check: () => Promise<T>) {
     const operation = pendingProviderUpdate ? pendingProviderUpdate.then(check, check) : check();
     activeKeyChecks.add(operation);
@@ -121,7 +135,7 @@ export const useDashboardStore = defineStore("dashboard", () => {
   return {
     providers, summary, selectedProviderId, selectedProvider, loading, loadError, sorting, load,
     addBuiltinProvider, addCustomProvider, updateProviderConfiguration, removeProvider,
-    reorderProviders: reorderProvidersLocally, addKey, replaceKey, deleteKey,
+    reorderProviders: reorderProvidersLocally, addKey, replaceKey, deleteKey, writeEnvironmentVariable,
     checkKey: (providerId: string, keyId: string) => runKeyCheck(() => checkKey(providerId, keyId)),
     checkKeys: (providerId: string) => runKeyCheck(() => checkProvider(providerId)),
   };

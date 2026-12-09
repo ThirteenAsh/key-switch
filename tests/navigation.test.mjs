@@ -29,6 +29,7 @@ async function loadModule(path, dependencies) {
 function provider(id, name = id) {
   return {
     id, name, abbreviation: id, tone: "gray", kind: "custom",
+    environmentVariableName: null, environmentVariableSupported: true,
     validation: { mode: "none" }, validationSupported: false, keys: [],
   };
 }
@@ -85,6 +86,29 @@ test("加载失败可重试，重载保留仍存在的选中供应商", async ()
   store.selectedProviderId = "b";
   await store.load();
   assert.equal(store.selectedProvider.id, "b");
+});
+
+test("环境变量名只在写入成功后更新到自定义供应商", async () => {
+  const error = { code: "ENVIRONMENT_WRITE_FAILED" };
+  let round = 0;
+  const store = await dashboard({
+    setApiKeyEnvironmentVariable: async (input) => {
+      round++;
+      if (round === 1) return { name: "TEST_TOKEN", overwriteRequired: true };
+      assert.equal(input.confirmedOverwriteName, "TEST_TOKEN");
+      if (round === 2) throw error;
+      return { name: "TEST_TOKEN", overwriteRequired: false };
+    },
+  });
+  store.providers = [provider("a")];
+  const input = { providerId: "a", keyId: "key-a", variableName: "TEST_TOKEN" };
+  assert.equal((await store.writeEnvironmentVariable(input)).overwriteRequired, true);
+  assert.equal(store.selectedProvider.environmentVariableName, null);
+  const confirmed = { ...input, confirmedOverwriteName: "TEST_TOKEN" };
+  await assert.rejects(store.writeEnvironmentVariable(confirmed), (caught) => caught === error);
+  assert.equal(store.selectedProvider.environmentVariableName, null);
+  await store.writeEnvironmentVariable(confirmed);
+  assert.equal(store.selectedProvider.environmentVariableName, "TEST_TOKEN");
 });
 
 test("供应商图标等待 Key 检测完成，保存失败保留原图标", async () => {

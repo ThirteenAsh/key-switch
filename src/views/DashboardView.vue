@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Terminal,
   RefreshCw
 } from "@lucide/vue";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -19,12 +20,13 @@ import ProviderAvatar from "../components/ProviderAvatar.vue";
 import ProviderConfigDialog from "../components/ProviderConfigDialog.vue";
 import ApiKeyDialog from "../components/ApiKeyDialog.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
+import EnvironmentVariableDialog from "../components/EnvironmentVariableDialog.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 import { useDashboardStore } from "../stores/dashboard";
-import { copyApiKey } from "../api/app";
+import { copyApiKey, getProviderEnvironmentStatus } from "../api/app";
 import { effectiveLocale } from "../i18n";
 import { translateAppError } from "../i18n/errors";
-import type { ApiKeySummary, ProviderSummary, ProviderValidation } from "../types/domain";
+import type { ApiKeySummary, CustomProviderInput, ProviderSummary } from "../types/domain";
 
 const store = useDashboardStore();
 const { t } = useI18n();
@@ -35,6 +37,17 @@ const checkingProviderId = ref<string | null>(null);
 const keyDialogProvider = ref<ProviderSummary | null>(null);
 const editingKey = ref<ApiKeySummary | null>(null);
 const deleteTarget = ref<{ providerId: string; keyId: string } | null>(null);
+const environmentTarget = ref<{
+  key: ApiKeySummary;
+  variableName: string | null;
+  mode: "write" | "overwrite" | "remove";
+} | null>(null);
+const environmentKeyIds = ref(new Set<string>());
+const environmentReadError = ref<unknown>(null);
+const readingEnvironmentKeys = ref(false);
+const environmentRefresh = ref(0);
+let environmentSelection = 0;
+let openingEnvironmentDialog = false;
 
 const provider = computed(() => store.selectedProvider);
 const keyQuery = ref("");
@@ -43,6 +56,27 @@ const visibleKeys = computed(() => {
   return provider.value?.keys.filter((key) => !keyword || key.remark.toLocaleLowerCase(effectiveLocale.value).includes(keyword) || key.maskedValue.toLocaleLowerCase(effectiveLocale.value).includes(keyword)) ?? [];
 });
 watch(() => provider.value?.id, () => { keyQuery.value = ""; });
+watch([() => provider.value?.id, () => provider.value?.environmentVariableName, () => store.loading, environmentRefresh], async (_, __, onCleanup) => {
+  environmentSelection++;
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  environmentKeyIds.value = new Set();
+  environmentReadError.value = null;
+  readingEnvironmentKeys.value = false;
+  const current = provider.value;
+  if (store.loading || !current?.environmentVariableSupported
+    || !current.environmentVariableName || !current.keys.length) return;
+
+  readingEnvironmentKeys.value = true;
+  try {
+    const status = await getProviderEnvironmentStatus(current.id);
+    if (!stale) environmentKeyIds.value = new Set(status.matchingKeyIds);
+  } catch (error) {
+    if (!stale) environmentReadError.value = error;
+  } finally {
+    if (!stale) readingEnvironmentKeys.value = false;
+  }
+}, { immediate: true });
 async function retryLoad() {
   try { await store.load(); } catch { /* 错误状态在页面内展示。 */ }
 }
@@ -61,6 +95,44 @@ async function handleCopy(keyId: string) {
     notify(t("dashboard.notices.copied"));
     setTimeout(() => { if (copiedKeyId.value === keyId) copiedKeyId.value = null; }, 2000);
   } catch (error) { notify(translateAppError(error, "dashboard.notices.copyFailed")); }
+}
+
+async function openEnvironmentDialog(selected: ProviderSummary, key: ApiKeySummary) {
+  if (openingEnvironmentDialog || environmentTarget.value || provider.value?.id !== selected.id) return;
+  const variableName = selected.environmentVariableName;
+  if (!variableName) {
+    environmentTarget.value = { key, variableName, mode: "write" };
+    return;
+  }
+
+  const selection = environmentSelection;
+  openingEnvironmentDialog = true;
+  try {
+    const status = await getProviderEnvironmentStatus(selected.id);
+    if (selection !== environmentSelection) return;
+    environmentReadError.value = null;
+    environmentKeyIds.value = new Set(status.matchingKeyIds);
+    const mode = environmentKeyIds.value.has(key.id) ? "remove" : status.hasValue ? "overwrite" : "write";
+    environmentTarget.value = { key, variableName, mode };
+  } catch (error) {
+    if (selection === environmentSelection) {
+      environmentReadError.value = error;
+      notify(translateAppError(error, "errors.environmentReadFailed"));
+    }
+  } finally {
+    openingEnvironmentDialog = false;
+  }
+}
+
+function closeEnvironmentDialog() {
+  if (environmentTarget.value?.mode === "remove") environmentRefresh.value++;
+  environmentTarget.value = null;
+}
+
+function environmentVariableUpdated(name: string, removed = false) {
+  environmentTarget.value = null;
+  environmentRefresh.value++;
+  notify(t(removed ? "environmentVariable.removed" : "environmentVariable.saved", { name }));
 }
 
 async function handleRefreshProvider(providerId: string, event: MouseEvent) {
@@ -127,10 +199,12 @@ async function saveKey(payload: { remark: string; value: string }) {
     if (editingKey.value) {
       const keyWasReplaced = Boolean(payload.value);
       await store.replaceKey(keyDialogProvider.value.id, { id: editingKey.value.id, ...payload });
+      if (keyWasReplaced) environmentRefresh.value++;
       closeKeyDialog();
       notify(t(keyWasReplaced ? "dashboard.notices.keyReplaced" : "dashboard.notices.remarkSaved"));
     } else {
       await store.addKey({ providerId: keyDialogProvider.value.id, ...payload });
+      environmentRefresh.value++;
       closeKeyDialog();
       notify(t("dashboard.notices.keySaved"));
     }
@@ -143,7 +217,11 @@ function requestDeleteKey(providerId: string, keyId: string) { deleteTarget.valu
 async function deleteKey() {
   if (!deleteTarget.value) return;
   const target = deleteTarget.value;
-  try { await store.deleteKey(target.providerId, target.keyId); notify(t("dashboard.notices.keyDeleted")); }
+  try {
+    await store.deleteKey(target.providerId, target.keyId);
+    environmentRefresh.value++;
+    notify(t("dashboard.notices.keyDeleted"));
+  }
   catch (error) { notify(translateAppError(error, "dashboard.notices.keyDeleteFailed")); }
   finally { deleteTarget.value = null; }
 }
@@ -170,9 +248,9 @@ async function openProviderPlatform(url: string) {
   }
 }
 
-async function addBuiltinProvider(providerId: string) {
+async function addBuiltinProvider(providerId: string, environmentVariableName?: string) {
   try {
-    if (!await store.addBuiltinProvider(providerId, effectiveLocale.value)) {
+    if (!await store.addBuiltinProvider(providerId, effectiveLocale.value, environmentVariableName)) {
       notify(t("dashboard.notices.providerConfigured"));
       return;
     }
@@ -183,9 +261,9 @@ async function addBuiltinProvider(providerId: string) {
   }
 }
 
-async function addCustomProvider(name: string, platformUrl: string, logo: string | undefined, validation: ProviderValidation) {
+async function addCustomProvider(input: CustomProviderInput) {
   try {
-    if (!await store.addCustomProvider({ name, platformUrl, logo, validation })) {
+    if (!await store.addCustomProvider(input)) {
       notify(t("dashboard.notices.providerExists"));
       return;
     }
@@ -248,7 +326,7 @@ async function addCustomProvider(name: string, platformUrl: string, logo: string
           </div>
         </div>
         <div v-if="visibleKeys.length" class="key-table-wrap provider-key-panel">
-          <table class="key-table" :aria-label="t('dashboard.keysForProvider', { name: provider.name })">
+          <table class="key-table" :class="{ 'key-table--environment': provider.environmentVariableSupported }" :aria-label="t('dashboard.keysForProvider', { name: provider.name })">
             <thead>
               <tr>
                 <th>{{ t("dashboard.columns.remark") }}</th>
@@ -296,6 +374,18 @@ async function addCustomProvider(name: string, platformUrl: string, logo: string
                     <Copy v-else :size="15" :stroke-width="2" />
                   </AppButton>
                   <AppButton
+                    v-if="provider.environmentVariableSupported"
+                    variant="ghost"
+                    size="icon-sm"
+                    :class="{ 'environment-key-active': environmentKeyIds.has(key.id) }"
+                    :disabled="readingEnvironmentKeys"
+                    :title="environmentReadError ? translateAppError(environmentReadError, 'errors.environmentReadFailed') : t(environmentKeyIds.has(key.id) ? 'environmentVariable.active' : 'environmentVariable.title')"
+                    :aria-label="t(environmentKeyIds.has(key.id) ? 'environmentVariable.active' : 'environmentVariable.title')"
+                    @click="openEnvironmentDialog(provider, key)"
+                  >
+                    <Terminal :size="15" :stroke-width="2" aria-hidden="true" />
+                  </AppButton>
+                  <AppButton
                     variant="danger"
                     size="icon-sm"
                     :title="t('dashboard.actions.deleteKey')"
@@ -308,10 +398,6 @@ async function addCustomProvider(name: string, platformUrl: string, logo: string
               </tr>
             </tbody>
           </table>
-          <p class="key-disclosure">
-            <Info :size="14" :stroke-width="1.8" />
-            <span>{{ t("dashboard.keyDisclosure") }}</span>
-          </p>
         </div>
         <div v-else class="empty-state">
           <KeyRound :size="32" aria-hidden="true" />
@@ -339,6 +425,9 @@ async function addCustomProvider(name: string, platformUrl: string, logo: string
       @save="saveKey"
     />
     <ConfirmDialog :open="Boolean(deleteTarget)" :title="t('dashboard.deleteKeyDialog.title')" :message="t('dashboard.deleteKeyDialog.message')" @close="deleteTarget = null" @confirm="deleteKey" />
+    <EnvironmentVariableDialog :target="environmentTarget?.key ?? null" :variable-name="environmentTarget?.variableName ?? null"
+      :mode="environmentTarget?.mode ?? 'write'" @close="closeEnvironmentDialog"
+      @saved="environmentVariableUpdated" @removed="environmentVariableUpdated($event, true)" />
   </section>
 </template>
 
@@ -363,11 +452,21 @@ async function addCustomProvider(name: string, platformUrl: string, logo: string
 .key-table th:nth-child(2) { width: auto; }
 .key-table th:nth-child(3) { width: 112px; }
 .key-table th:nth-child(4) { width: 138px; }
+.key-table--environment { min-width: 508px; }
+.key-table--environment th:nth-child(4) { width: 166px; }
 .key-table td { overflow-wrap: anywhere; }
 .key-table .masked-key { display: table-cell; vertical-align: middle; }
 .masked-key code { display: inline-block; max-width: 100%; vertical-align: middle; }
 .key-actions { display: flex; width: 100%; }
 .key-actions :deep(.app-btn) { flex: 0 0 28px; }
+.key-actions :deep(.app-btn.environment-key-active),
+.key-actions :deep(.app-btn.environment-key-active:hover:not(:disabled)) {
+  background: var(--blue-text);
+  color: var(--surface-raised);
+}
+.key-actions :deep(.app-btn.environment-key-active:hover:not(:disabled)) {
+  filter: brightness(.9);
+}
 .key-table :deep(.status-badge) { max-width: 100%; }
 .key-table :deep(.status-badge i) { flex-shrink: 0; }
 .provider-heading-enter-active, .provider-heading-leave-active { transition: opacity .12s ease; }

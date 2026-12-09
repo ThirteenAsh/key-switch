@@ -1,7 +1,9 @@
 mod diagnostics;
+mod environment_variables;
 mod update_network;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use environment_variables::EnvironmentWriteResult;
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -146,6 +148,27 @@ fn command_error_code(message: &str) -> &'static str {
         "API_KEY_NOT_FOUND"
     } else if message.starts_with("无法写入剪贴板") {
         "CLIPBOARD_WRITE_FAILED"
+    } else if message == "当前平台或供应商不支持写入环境变量" {
+        "ENVIRONMENT_UNSUPPORTED"
+    } else if message == "环境变量名称无效" {
+        "ENVIRONMENT_NAME_INVALID"
+    } else if message == "环境变量名称为系统保留名称" {
+        "ENVIRONMENT_NAME_RESERVED"
+    } else if message == "API Key 无法用作环境变量值" {
+        "ENVIRONMENT_VALUE_INVALID"
+    } else if message == "Windows 用户环境变量已被其他程序修改" {
+        "ENVIRONMENT_CHANGED"
+    } else if message == "无法回滚 Windows 用户环境变量" {
+        "ENVIRONMENT_ROLLBACK_FAILED"
+    } else if message == "无法读取 Windows 用户环境变量" {
+        "ENVIRONMENT_READ_FAILED"
+    } else if message == "无法移除 Windows 用户环境变量" {
+        "ENVIRONMENT_REMOVE_FAILED"
+    } else if matches!(
+        message,
+        "无法打开 Windows 用户环境变量" | "无法写入 Windows 用户环境变量"
+    ) {
+        "ENVIRONMENT_WRITE_FAILED"
     } else if message.starts_with("无法读取设置文件") {
         "SETTINGS_READ_FAILED"
     } else if message.starts_with("设置文件格式错误")
@@ -210,6 +233,8 @@ struct ProviderRecord {
     logo: Option<String>,
     kind: String,
     platform_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    environment_variable_name: Option<String>,
     #[serde(default)]
     validation: ValidationConfig,
     keys: Vec<ApiKeyRecord>,
@@ -269,6 +294,8 @@ struct ProviderSummary {
     logo: Option<String>,
     kind: String,
     platform_url: Option<String>,
+    environment_variable_name: Option<String>,
+    environment_variable_supported: bool,
     validation: ValidationConfig,
     validation_supported: bool,
     keys: Vec<ApiKeySummary>,
@@ -284,6 +311,7 @@ struct CreateProviderInput {
     logo: Option<String>,
     kind: String,
     platform_url: Option<String>,
+    environment_variable_name: Option<String>,
     #[serde(default)]
     validation: ValidationConfig,
 }
@@ -293,6 +321,7 @@ struct UpdateProviderInput {
     id: String,
     name: String,
     platform_url: Option<String>,
+    environment_variable_name: Option<String>,
     #[serde(default)]
     validation: ValidationConfig,
     logo_update: Option<ProviderLogoUpdate>,
@@ -476,6 +505,8 @@ const SETTINGS_TEMP_FILE_NAME: &str = "settings.json.tmp";
 const SETTINGS_SCHEMA_VERSION: u32 = 1;
 const AUTOMATIC_UPDATES_ENABLED: bool = true;
 static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+// 检测会跨网络请求持有数据快照，串行化写操作以免快照覆盖新的供应商元数据。
+static DATA_WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn data_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app
@@ -706,8 +737,55 @@ fn key_summary(key: &ApiKeyRecord) -> Result<ApiKeySummary, String> {
         check_error_code: key.check_error_code.clone(),
     })
 }
+fn provider_environment_variable_name(provider: &ProviderRecord) -> Option<&str> {
+    provider.environment_variable_name.as_deref().or_else(|| {
+        if provider.kind == "builtin" {
+            environment_variables::builtin_name(&provider.id)
+        } else {
+            None
+        }
+    })
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderEnvironmentStatus {
+    has_value: bool,
+    matching_key_ids: Vec<String>,
+}
+
+#[cfg(any(windows, test))]
+fn provider_environment_status(
+    provider: &ProviderRecord,
+    read_environment: impl FnOnce(
+        &str,
+    ) -> Result<
+        Option<environment_variables::EnvironmentValue>,
+        CommandError,
+    >,
+    read_key: impl Fn(&ApiKeyRecord) -> Result<String, String>,
+) -> Result<ProviderEnvironmentStatus, CommandError> {
+    let mut status = ProviderEnvironmentStatus::default();
+    let Some(name) = provider_environment_variable_name(provider) else {
+        return Ok(status);
+    };
+    let Some(value) = read_environment(name)? else {
+        return Ok(status);
+    };
+    status.has_value = true;
+    if let environment_variables::EnvironmentValue::Plain(value) = value {
+        for key in &provider.keys {
+            if read_key(key)? == value {
+                status.matching_key_ids.push(key.id.clone());
+            }
+        }
+    }
+    Ok(status)
+}
+
 fn summary(provider: &ProviderRecord) -> Result<ProviderSummary, String> {
     let validation_supported = key_validation_spec(provider).is_some();
+    let environment_variable_name = provider_environment_variable_name(provider);
     Ok(ProviderSummary {
         id: provider.id.clone(),
         name: provider.name.clone(),
@@ -716,6 +794,9 @@ fn summary(provider: &ProviderRecord) -> Result<ProviderSummary, String> {
         logo: provider.logo.clone(),
         kind: provider.kind.clone(),
         platform_url: provider.platform_url.clone(),
+        environment_variable_name: environment_variable_name.map(str::to_owned),
+        environment_variable_supported: cfg!(windows)
+            && (provider.kind == "custom" || environment_variable_name.is_some()),
         validation: provider.validation.clone(),
         validation_supported,
         keys: provider
@@ -1091,12 +1172,13 @@ mod tests {
     use super::{
         apply_provider_update, build_validation_request, classify_validation_status,
         command_error_code, load_settings_from_file, normalize_validation_config,
-        parse_safe_validation_url, sanitize_client_log_detail, save_data_to_file,
-        save_settings_to_file, valid_client_log_event, valid_client_log_level, valid_header_name,
-        valid_locale_preference, valid_provider_logo, valid_theme_preference, AppData, AppSettings,
-        ClientLogInput, KeyValidationSpec, ProviderRecord, SemVersion, ValidationConfig,
-        ValidationOutcome, BASE64, SETTINGS_BACKUP_FILE_NAME, SETTINGS_FILE_NAME,
-        SETTINGS_SCHEMA_VERSION, SETTINGS_TEMP_FILE_NAME,
+        parse_safe_validation_url, provider_environment_status, provider_environment_variable_name,
+        sanitize_client_log_detail, save_data_to_file, save_settings_to_file, summary,
+        valid_client_log_event, valid_client_log_level, valid_header_name, valid_locale_preference,
+        valid_provider_logo, valid_theme_preference, AppData, AppSettings, ClientLogInput,
+        KeyValidationSpec, ProviderRecord, SemVersion, ValidationConfig, ValidationOutcome, BASE64,
+        SETTINGS_BACKUP_FILE_NAME, SETTINGS_FILE_NAME, SETTINGS_SCHEMA_VERSION,
+        SETTINGS_TEMP_FILE_NAME,
     };
     use base64::Engine as _;
     use reqwest::StatusCode;
@@ -1149,6 +1231,141 @@ mod tests {
         .unwrap();
         assert_eq!(data.providers[0].validation, ValidationConfig::None);
         assert_eq!(data.providers[0].keys[0].check_error_code, None);
+        assert_eq!(provider_environment_variable_name(&data.providers[0]), None);
+    }
+
+    #[test]
+    fn resolves_builtin_names_by_id_and_loads_saved_custom_names() {
+        let mut data: AppData = serde_json::from_value(serde_json::json!({
+            "providers": [
+                { "id": "claude", "kind": "builtin", "name": "Claude", "abbreviation": "CL", "tone": "orange", "keys": [] },
+                { "id": "custom-example", "kind": "custom", "name": "Example", "abbreviation": "EX", "tone": "gray", "keys": [],
+                  "environmentVariableName": "EXAMPLE_TOKEN" }
+            ]
+        })).unwrap();
+        let file = tempfile::tempdir().unwrap();
+        let path = file.path().join("providers.json");
+        save_data_to_file(&path, &data).unwrap();
+        data = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            provider_environment_variable_name(&data.providers[0]),
+            Some("ANTHROPIC_API_KEY")
+        );
+        assert_eq!(
+            provider_environment_variable_name(&data.providers[1]),
+            Some("EXAMPLE_TOKEN")
+        );
+        assert_eq!(
+            summary(&data.providers[1])
+                .unwrap()
+                .environment_variable_supported,
+            cfg!(windows)
+        );
+    }
+
+    #[test]
+    fn provider_environment_name_updates_are_optional_validated_and_clearable() {
+        let mut provider: ProviderRecord = serde_json::from_value(serde_json::json!({
+            "id": "openai", "kind": "builtin", "name": "OpenAI", "abbreviation": "OP", "tone": "blue", "keys": []
+        })).unwrap();
+        let mut update = serde_json::json!({ "id": "openai", "name": "OpenAI", "environmentVariableName": "  MY_OPENAI_KEY  " });
+        apply_provider_update(
+            &mut provider,
+            serde_json::from_value(update.clone()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            provider_environment_variable_name(&provider),
+            Some("MY_OPENAI_KEY")
+        );
+
+        update["environmentVariableName"] = serde_json::Value::Null;
+        apply_provider_update(
+            &mut provider,
+            serde_json::from_value(update.clone()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            provider_environment_variable_name(&provider),
+            Some("MY_OPENAI_KEY")
+        );
+
+        update["environmentVariableName"] = serde_json::json!("Path");
+        let error = apply_provider_update(
+            &mut provider,
+            serde_json::from_value(update.clone()).unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(command_error_code(&error), "ENVIRONMENT_NAME_RESERVED");
+        assert_eq!(
+            provider_environment_variable_name(&provider),
+            Some("MY_OPENAI_KEY")
+        );
+
+        update["environmentVariableName"] = serde_json::json!("");
+        apply_provider_update(&mut provider, serde_json::from_value(update).unwrap()).unwrap();
+        assert_eq!(
+            provider_environment_variable_name(&provider),
+            Some("OPENAI_API_KEY")
+        );
+    }
+
+    #[test]
+    fn identifies_environment_keys_by_complete_value_for_the_selected_provider() {
+        let mut provider: ProviderRecord = serde_json::from_value(serde_json::json!({
+            "id": "custom-example", "kind": "custom", "name": "Example", "abbreviation": "EX", "tone": "gray",
+            "environmentVariableName": "EXAMPLE_TOKEN",
+            "keys": [
+                { "id": "first", "providerId": "custom-example", "secretId": "first", "remark": "", "status": "untested" },
+                { "id": "second", "providerId": "custom-example", "secretId": "second", "remark": "", "status": "untested" }
+            ]
+        })).unwrap();
+        use super::environment_variables::EnvironmentValue;
+        let status = provider_environment_status(
+            &provider,
+            |name| {
+                assert_eq!(name, "EXAMPLE_TOKEN");
+                Ok(Some(EnvironmentValue::Plain(
+                    "sample-second-0123".to_owned(),
+                )))
+            },
+            |key| Ok(format!("sample-{}-0123", key.secret_id)),
+        )
+        .unwrap();
+        assert!(status.has_value);
+        assert_eq!(status.matching_key_ids, ["second"]);
+
+        let status = provider_environment_status(
+            &provider,
+            |_| Ok(None),
+            |_| panic!("read a credential when the environment variable does not exist"),
+        )
+        .unwrap();
+        assert!(!status.has_value);
+        assert!(status.matching_key_ids.is_empty());
+
+        let status = provider_environment_status(
+            &provider,
+            |_| Ok(Some(EnvironmentValue::Other)),
+            |_| panic!("read a credential for a non-string registry value"),
+        )
+        .unwrap();
+        assert!(status.has_value);
+        assert!(status.matching_key_ids.is_empty());
+
+        provider.environment_variable_name = None;
+        let status = provider_environment_status(
+            &provider,
+            |_| panic!("read an environment variable for an unconfigured provider"),
+            |_| panic!("read a credential for an unconfigured provider"),
+        )
+        .unwrap();
+        assert!(!status.has_value);
+        assert!(status.matching_key_ids.is_empty());
+        assert_eq!(
+            command_error_code("无法读取 Windows 用户环境变量"),
+            "ENVIRONMENT_READ_FAILED"
+        );
     }
 
     #[test]
@@ -1795,13 +2012,14 @@ fn list_providers(app: tauri::AppHandle) -> Result<Vec<ProviderSummary>, Command
         .collect()
 }
 #[tauri::command]
-fn create_provider(
+async fn create_provider(
     app: tauri::AppHandle,
     input: CreateProviderInput,
 ) -> Result<ProviderSummary, CommandError> {
     if input.name.trim().is_empty() {
         return Err("供应商名称不能为空".into());
     }
+    let _guard = DATA_WRITE_LOCK.lock().await;
     let mut data = load_data(&app)?;
     if data
         .providers
@@ -1811,6 +2029,12 @@ fn create_provider(
         return Err("供应商已存在".into());
     }
     let validation = normalize_validation_config(&input.kind, input.validation)?;
+    let environment_variable_name = input
+        .environment_variable_name
+        .as_deref()
+        .map(environment_variables::normalize_name)
+        .transpose()?
+        .flatten();
     let provider = ProviderRecord {
         id: input.id,
         name: input.name.trim().into(),
@@ -1819,6 +2043,7 @@ fn create_provider(
         logo: input.logo,
         kind: input.kind,
         platform_url: input.platform_url.filter(|u| !u.trim().is_empty()),
+        environment_variable_name,
         validation,
         keys: vec![],
     };
@@ -1829,10 +2054,11 @@ fn create_provider(
     Ok(result)
 }
 #[tauri::command]
-fn update_provider(
+async fn update_provider(
     app: tauri::AppHandle,
     input: UpdateProviderInput,
 ) -> Result<ProviderSummary, CommandError> {
+    let _guard = DATA_WRITE_LOCK.lock().await;
     let mut data = load_data(&app)?;
     if input.name.trim().is_empty() {
         return Err("供应商名称不能为空".into());
@@ -1883,6 +2109,11 @@ fn apply_provider_update(
     input: UpdateProviderInput,
 ) -> Result<(), String> {
     let next_validation = normalize_validation_config(&provider.kind, input.validation)?;
+    let environment_variable_name = input
+        .environment_variable_name
+        .as_deref()
+        .map(environment_variables::normalize_name)
+        .transpose()?;
     if provider.kind == "custom" {
         match input.logo_update {
             Some(ProviderLogoUpdate::Replace { data_url }) => {
@@ -1898,6 +2129,9 @@ fn apply_provider_update(
     let validation_changed = provider.validation != next_validation;
     provider.name = input.name.trim().into();
     provider.platform_url = input.platform_url.filter(|u| !u.trim().is_empty());
+    if let Some(environment_variable_name) = environment_variable_name {
+        provider.environment_variable_name = environment_variable_name;
+    }
     provider.validation = next_validation;
     if validation_changed {
         let validation_supported = key_validation_spec(provider).is_some();
@@ -1913,7 +2147,8 @@ fn apply_provider_update(
     Ok(())
 }
 #[tauri::command]
-fn delete_provider(app: tauri::AppHandle, provider_id: String) -> Result<(), CommandError> {
+async fn delete_provider(app: tauri::AppHandle, provider_id: String) -> Result<(), CommandError> {
+    let _guard = DATA_WRITE_LOCK.lock().await;
     let mut data = load_data(&app)?;
     let provider_index = data
         .providers
@@ -1938,7 +2173,11 @@ fn delete_provider(app: tauri::AppHandle, provider_id: String) -> Result<(), Com
     Ok(())
 }
 #[tauri::command]
-fn reorder_providers(app: tauri::AppHandle, provider_ids: Vec<String>) -> Result<(), CommandError> {
+async fn reorder_providers(
+    app: tauri::AppHandle,
+    provider_ids: Vec<String>,
+) -> Result<(), CommandError> {
+    let _guard = DATA_WRITE_LOCK.lock().await;
     let mut data = load_data(&app)?;
     if provider_ids.len() != data.providers.len() {
         return Err("供应商排序数据不完整".into());
@@ -1954,13 +2193,14 @@ fn reorder_providers(app: tauri::AppHandle, provider_ids: Vec<String>) -> Result
     Ok(())
 }
 #[tauri::command]
-fn create_api_key(
+async fn create_api_key(
     app: tauri::AppHandle,
     input: CreateKeyInput,
 ) -> Result<ApiKeySummary, CommandError> {
     if input.value.trim().is_empty() {
         return Err("API Key 不能为空".into());
     }
+    let _guard = DATA_WRITE_LOCK.lock().await;
     let mut data = load_data(&app)?;
     let provider = data
         .providers
@@ -1993,10 +2233,11 @@ fn create_api_key(
 }
 
 #[tauri::command]
-fn update_api_key(
+async fn update_api_key(
     app: tauri::AppHandle,
     input: UpdateKeyInput,
 ) -> Result<ApiKeySummary, CommandError> {
+    let _guard = DATA_WRITE_LOCK.lock().await;
     let mut data = load_data(&app)?;
     let key = data
         .providers
@@ -2066,7 +2307,139 @@ fn copy_api_key(app: tauri::AppHandle, key_id: String) -> Result<(), CommandErro
     Ok(())
 }
 #[tauri::command]
-fn delete_api_key(app: tauri::AppHandle, key_id: String) -> Result<(), CommandError> {
+async fn set_api_key_environment_variable(
+    app: tauri::AppHandle,
+    provider_id: String,
+    key_id: String,
+    variable_name: Option<String>,
+    confirmed_overwrite_name: Option<String>,
+) -> Result<EnvironmentWriteResult, CommandError> {
+    #[cfg(windows)]
+    {
+        let guard = DATA_WRITE_LOCK.lock().await;
+        let mut data = load_data(&app)?;
+        let provider_index = data
+            .providers
+            .iter()
+            .position(|provider| provider.id == provider_id)
+            .ok_or("未找到供应商")?;
+        let provider = &data.providers[provider_index];
+        let key = provider
+            .keys
+            .iter()
+            .find(|key| key.id == key_id)
+            .ok_or("未找到 API Key")?;
+        let remember = provider.kind == "custom" && provider.environment_variable_name.is_none();
+        let name = provider_environment_variable_name(provider)
+            .or_else(|| variable_name.as_deref().filter(|_| remember))
+            .map(str::trim)
+            .ok_or(if remember {
+                "环境变量名称无效"
+            } else {
+                "当前平台或供应商不支持写入环境变量"
+            })?
+            .to_owned();
+        environment_variables::validate_name(&name)?;
+        let secret = key_value(key)?;
+        let saved_name = name.clone();
+        let (result, changed) = environment_variables::write(
+            name,
+            &secret,
+            confirmed_overwrite_name.as_deref(),
+            || {
+                if remember {
+                    data.providers[provider_index].environment_variable_name = Some(saved_name);
+                    save_data(&app, &data)?;
+                }
+                Ok(())
+            },
+        )?;
+        drop(secret);
+        drop(guard);
+        if changed {
+            environment_variables::notify_change();
+        }
+        Ok(result)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            app,
+            provider_id,
+            key_id,
+            variable_name,
+            confirmed_overwrite_name,
+        );
+        Err("当前平台或供应商不支持写入环境变量".into())
+    }
+}
+
+#[tauri::command]
+async fn remove_api_key_environment_variable(
+    app: tauri::AppHandle,
+    provider_id: String,
+    key_id: String,
+    variable_name: String,
+) -> Result<(), CommandError> {
+    #[cfg(windows)]
+    {
+        let guard = DATA_WRITE_LOCK.lock().await;
+        let data = load_data(&app)?;
+        let provider = data
+            .providers
+            .iter()
+            .find(|provider| provider.id == provider_id)
+            .ok_or("未找到供应商")?;
+        let name = provider_environment_variable_name(provider)
+            .filter(|name| name.eq_ignore_ascii_case(&variable_name))
+            .ok_or("Windows 用户环境变量已被其他程序修改")?;
+        let key = provider
+            .keys
+            .iter()
+            .find(|key| key.id == key_id)
+            .ok_or("未找到 API Key")?;
+        let secret = key_value(key)?;
+        let removed = environment_variables::remove(name, &secret)?;
+        drop(secret);
+        drop(guard);
+        if removed {
+            environment_variables::notify_change();
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, provider_id, key_id, variable_name);
+        Err("当前平台或供应商不支持写入环境变量".into())
+    }
+}
+
+#[tauri::command]
+async fn get_provider_environment_status(
+    app: tauri::AppHandle,
+    provider_id: String,
+) -> Result<ProviderEnvironmentStatus, CommandError> {
+    #[cfg(windows)]
+    {
+        let _guard = DATA_WRITE_LOCK.lock().await;
+        let data = load_data(&app)?;
+        let provider = data
+            .providers
+            .iter()
+            .find(|provider| provider.id == provider_id)
+            .ok_or("未找到供应商")?;
+        provider_environment_status(provider, environment_variables::read, key_value)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, provider_id);
+        Ok(ProviderEnvironmentStatus::default())
+    }
+}
+
+#[tauri::command]
+async fn delete_api_key(app: tauri::AppHandle, key_id: String) -> Result<(), CommandError> {
+    let _guard = DATA_WRITE_LOCK.lock().await;
     let mut data = load_data(&app)?;
     let provider = data
         .providers
@@ -2092,6 +2465,7 @@ async fn check_provider_keys(
     app: tauri::AppHandle,
     provider_id: String,
 ) -> Result<Vec<ApiKeySummary>, CommandError> {
+    let _guard = DATA_WRITE_LOCK.lock().await;
     let mut data = load_data(&app)?;
     let provider = data
         .providers
@@ -2174,6 +2548,7 @@ async fn check_api_key(
     provider_id: String,
     key_id: String,
 ) -> Result<ApiKeySummary, CommandError> {
+    let _guard = DATA_WRITE_LOCK.lock().await;
     let mut data = load_data(&app)?;
     let provider = data
         .providers
@@ -2277,6 +2652,9 @@ pub fn run() {
             create_api_key,
             update_api_key,
             copy_api_key,
+            set_api_key_environment_variable,
+            remove_api_key_environment_variable,
+            get_provider_environment_status,
             delete_api_key,
             check_api_key,
             check_provider_keys

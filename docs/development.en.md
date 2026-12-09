@@ -49,7 +49,7 @@ Changes to frontend/backend contracts, the settings file, or security-sensitive 
 
 ### Versioning and releases
 
-The current application version is `1.1.2`. Version changes must update `package.json`, root package versions in `package-lock.json`, `src-tauri/Cargo.toml`, the application entry in `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` including the Windows WiX version, all four README badges, and the default release workflow tag.
+The current application version is `1.2.0`. Version changes must update `package.json`, root package versions in `package-lock.json`, `src-tauri/Cargo.toml`, the application entry in `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` including the Windows WiX version, all four README badges, and the default release workflow tag.
 
 UI fallback versions come from `package.json`; Rust request headers use `CARGO_PKG_VERSION` instead of separate version strings. The running desktop version still comes from Tauri.
 
@@ -74,13 +74,15 @@ The frontend owns presentation, interaction, and non-sensitive state. Sensitive 
 ### Page navigation and ordering
 
 - The sidebar sizes itself using a hidden width guide for built-in Chinese and English names plus CSS inline-size containment; custom long names do not expand it. Both headings share a height. Provider type and platform URL follow the right heading; long URLs truncate with a full tooltip and remain clickable.
-- Provider changes use short fades for the heading and Key content, with a slight content shift. Reduced motion disables fades and shifts. Leaving content ignores pointer interaction. The actions column reserves a fixed width for all four buttons, and masked cells keep table layout.
+- Provider changes use short fades for the heading and Key content, with a slight content shift. Reduced motion disables fades and shifts. Leaving content ignores pointer interaction. The actions column reserves a fixed width for the available buttons, and masked cells keep table layout.
 - The main page lists providers on the left and the selected provider's Keys on the right. Provider management and settings links sit at the bottom left.
+- The app icon and name at the top of the sidebar open the project's GitHub repository. On desktop, they use the same system-browser behavior as the Settings link.
 - Provider selection lives only in the current Pinia session, without new data files or settings fields. The sidebar has no provider search and always shows the full list. The first provider is the default and the fallback when the selected provider is deleted. Key search terms live only in the page component.
 - Sidebar ordering reuses pointer capture, the 4px activation threshold, and FLIP drop animations. The drag handle also supports `Alt + ↑ / ↓`; reduced motion skips drop animations.
 - Ordering uses the existing `reorder_providers` command with the complete ID list. Further reordering is disabled while saving; failures restore the previous order and display a translated error.
 - The provider configuration dialog supports previewing, replacing, and removing custom provider icons. It accepts PNG, JPG, and WebP images up to 2 MB. Removing an icon restores the default, and a successful save updates the list. Configuration saves wait for any ongoing key checks to finish.
 - `/settings` redirects to `/settings/general`. Existing settings are grouped into General (language, appearance), Data & logs (storage directory, logs), and About (version, repository, updates), at `/settings/general`, `/settings/data`, and `/settings/about`. Back returns to the main page.
+- The About page has a separate User guide row below the version information. The desktop app opens the [Key Switch user guide](https://bytecraft.com.cn/articles/76) in the default browser.
 - Version and update installation status appear at the bottom of the sidebar. Settings continue using the existing Store queue and unchanged settings/business data files. Update commands add a connection mode and operation ID scoped to the current operation.
 - Settings category pages share the main page heading height, text and icon sizes, with compact controls. Bottom sidebar navigation wraps when space is limited and preserves full labels in every language.
 
@@ -96,6 +98,18 @@ Runtime data is stored in Tauri's per-user application data directory:
 | Application logs | `logs/` | Must not contain complete keys or credentials |
 
 Provider and key metadata is written to a temporary file in the same directory and synced to disk before atomically replacing the data file.
+
+### Windows user environment variables
+
+- The Windows key list offers **Set as environment variable**. Each provider uses one variable name, and switching keys replaces the value of that variable. Built-in names are defined by provider ID in `src-tauri/src/environment_variables.rs`. Claude and Anthropic share `ANTHROPIC_API_KEY`, and Gemini and AI Studio share `GEMINI_API_KEY`.
+- A variable name is optional when adding or editing a provider. With the field blank, built-in providers use their presets and custom providers ask for a name on their first write and remember it on success. Names can use 1 to 128 ASCII letters, digits, and underscores and must start with a letter or underscore. System-reserved names are blocked. Provider metadata stores the custom name in `environmentVariableName`. Older records without the field use the same defaults.
+- `create_provider` accepts an optional `environmentVariableName`. On update, omitting the field keeps the stored name and an empty string clears the custom name. Naming changes affect provider metadata only. Values already exported remain in the Windows user environment.
+- `set_api_key_environment_variable` takes the provider ID, key ID, optional variable name, and optional name whose replacement was confirmed. Rust validates key ownership, reads the full key from the credential store, and writes a string value under `HKEY_CURRENT_USER\Environment`. When the existing value differs, `overwriteRequired` prompts for confirmation. If saving the name fails, the app attempts to restore the previous value and type. Rollback failures are reported separately.
+- When opening a provider or updating its keys or environment variable, the dashboard reads the provider's Windows user variable through `get_provider_environment_status`. Rust compares the registry's plain string value with the complete credential values and returns whether the variable exists and which key IDs match. The matching terminal buttons have a solid blue background. Clicking a terminal button refreshes the status and opens the overwrite confirmation directly when a different value already exists.
+- Clicking an active terminal button opens a removal confirmation. `remove_api_key_environment_variable` rechecks the provider ID, key ID, and confirmed variable name, then compares and removes the matching user variable in one registry transaction. The credential and configured variable name remain available. A missing variable counts as success, and a changed value produces an error.
+- Rust serializes provider data writes so that a key check cannot overwrite a newly saved variable name with an older snapshot. After the value changes, the app broadcasts a Windows settings change. Restart the target app or terminal to read the new value. Windows stores the exported value independently, and it can be cleared in Windows user environment variable settings.
+
+### Application settings
 
 Current settings file example:
 
@@ -186,7 +200,7 @@ Development rules:
 
 - Complete API Keys may only be read and handled by Rust. They must never enter logs, URLs, persistent DOM state, frontend Stores, `localStorage`, or `settings.json`.
 - List commands return masked values and non-sensitive metadata only. Secrets are stored in the system credential store.
-- Copying, decrypting, and validation happen on the Rust side, with plaintext lifetimes kept as short as practical.
+- Copying, decrypting, validation, and environment variable reads, writes, and removals happen in Rust, with plaintext lifetimes kept as short as practical. After user confirmation, a complete key can be saved in the current Windows user's environment. Programs that inherit that environment can read it. The value must stay out of command-line arguments, application data files, and logs.
 - External validation may only contact explicitly allowed provider endpoints and must enforce timeouts, response-size limits, and clear error categories.
 - The settings file stores non-sensitive preferences only. Review every new settings field for sensitivity.
 - Review `src-tauri/capabilities/` before adding a Tauri plugin or operating-system capability, and keep permissions minimal.
