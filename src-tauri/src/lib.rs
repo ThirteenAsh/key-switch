@@ -1,5 +1,7 @@
 mod diagnostics;
 mod environment_variables;
+#[cfg(target_os = "linux")]
+mod linux_keyring;
 mod update_network;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -36,6 +38,11 @@ struct CommandError {
 }
 
 impl CommandError {
+    fn from_code(code: &'static str) -> Self {
+        diagnostics::record("ERROR", "native_command_failed", &format!("code={code}"));
+        Self { code }
+    }
+
     fn from_message(message: &str) -> Self {
         let code = command_error_code(message);
         diagnostics::record(
@@ -744,14 +751,18 @@ fn mask(value: &str) -> String {
     )
 }
 fn key_summary(key: &ApiKeyRecord) -> Result<ApiKeySummary, String> {
-    Ok(ApiKeySummary {
+    Ok(key_summary_with_value(key, &key_value(key)?))
+}
+
+fn key_summary_with_value(key: &ApiKeyRecord, value: &str) -> ApiKeySummary {
+    ApiKeySummary {
         id: key.id.clone(),
         provider_id: key.provider_id.clone(),
         remark: key.remark.clone(),
-        masked_value: mask(&key_value(key)?),
+        masked_value: mask(value),
         status: key.status.clone(),
         check_error_code: key.check_error_code.clone(),
-    })
+    }
 }
 fn provider_environment_variable_name(provider: &ProviderRecord) -> Option<&str> {
     provider.environment_variable_name.as_deref().or_else(|| {
@@ -1184,7 +1195,7 @@ async fn validate_key(
 mod tests {
     use super::{
         apply_provider_update, build_validation_request, classify_validation_status,
-        command_error_code, load_settings_from_file, normalize_validation_config,
+        command_error_code, commit_new_key, load_settings_from_file, normalize_validation_config,
         parse_safe_validation_url, provider_environment_status, provider_environment_variable_name,
         sanitize_client_log_detail, save_data_to_file, save_settings_to_file, summary,
         valid_client_log_event, valid_client_log_level, valid_header_name, valid_locale_preference,
@@ -1196,6 +1207,22 @@ mod tests {
     use base64::Engine as _;
     use reqwest::StatusCode;
     use std::{fs, process};
+
+    #[test]
+    fn new_key_metadata_failure_rolls_back_the_credential() {
+        let deleted = std::cell::Cell::new(false);
+        let error = commit_new_key(
+            || Err("无法保存本地数据".into()),
+            || {
+                deleted.set(true);
+                true
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "DATA_SAVE_FAILED");
+        assert!(deleted.get());
+        assert!(commit_new_key(|| Ok(()), || panic!("deleted a saved credential")).is_ok());
+    }
 
     #[test]
     fn classifies_key_validation_responses() {
@@ -2215,8 +2242,20 @@ async fn create_api_key(
     if input.value.trim().is_empty() {
         return Err("API Key 不能为空".into());
     }
-    let _guard = DATA_WRITE_LOCK.lock().await;
-    let mut data = load_data(&app)?;
+    let guard = DATA_WRITE_LOCK.lock().await;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        create_api_key_with_data(&app, input)
+    })
+    .await
+    .map_err(|_| CommandError::from_code("KEYRING_UNAVAILABLE"))?
+}
+
+fn create_api_key_with_data(
+    app: &tauri::AppHandle,
+    input: CreateKeyInput,
+) -> Result<ApiKeySummary, CommandError> {
+    let mut data = load_data(app)?;
     let provider = data
         .providers
         .iter_mut()
@@ -2224,9 +2263,6 @@ async fn create_api_key(
         .ok_or("未找到供应商")?;
     let validation_supported = key_validation_spec(provider).is_some();
     let id = format!("key-{}", now());
-    keyring_entry(&id)?
-        .set_password(input.value.trim())
-        .map_err(|e| format!("无法写入系统密钥库：{e}"))?;
     let key = ApiKeyRecord {
         id: id.clone(),
         provider_id: input.provider_id,
@@ -2240,11 +2276,45 @@ async fn create_api_key(
         .into(),
         check_error_code: None,
     };
-    let result = key_summary(&key)?;
+    let value = input.value.trim();
+    let result = key_summary_with_value(&key, value);
     provider.keys.push(key);
-    save_data(&app, &data)?;
-    let _ = append_log(&app, "INFO", "api_key_created", "success");
+    save_new_key(&result.id, value, || save_data(app, &data))?;
+    let _ = append_log(app, "INFO", "api_key_created", "success");
     Ok(result)
+}
+
+#[cfg(target_os = "linux")]
+use linux_keyring::save_new_key;
+
+#[cfg(not(target_os = "linux"))]
+fn save_new_key(
+    secret_id: &str,
+    value: &str,
+    save_metadata: impl FnOnce() -> Result<(), String>,
+) -> Result<(), CommandError> {
+    let entry = keyring_entry(secret_id)?;
+    entry
+        .set_password(value)
+        .map_err(|_| CommandError::from_code("KEYRING_WRITE_FAILED"))?;
+    commit_new_key(save_metadata, || entry.delete_credential().is_ok())
+}
+
+fn commit_new_key(
+    save_metadata: impl FnOnce() -> Result<(), String>,
+    delete_credential: impl FnOnce() -> bool,
+) -> Result<(), CommandError> {
+    if let Err(error) = save_metadata() {
+        if !delete_credential() {
+            diagnostics::record(
+                "ERROR",
+                "credential_rollback_failed",
+                "reason=keyring_delete_failed",
+            );
+        }
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 #[tauri::command]

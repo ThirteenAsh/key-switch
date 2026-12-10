@@ -10,6 +10,8 @@ export const appErrorTranslationKeys = {
   DATA_INVALID: "errors.dataInvalid",
   DATA_SAVE_FAILED: "errors.dataSaveFailed",
   KEYRING_UNAVAILABLE: "errors.keyringUnavailable",
+  KEYRING_PROMPT_CANCELLED: "errors.keyringPromptCancelled",
+  KEYRING_ACCESS_DENIED: "errors.keyringAccessDenied",
   KEYRING_READ_FAILED: "errors.keyringReadFailed",
   KEYRING_WRITE_FAILED: "errors.keyringWriteFailed",
   KEYRING_DELETE_FAILED: "errors.keyringDeleteFailed",

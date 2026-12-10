@@ -3,15 +3,34 @@ import { ref, watch } from "vue";
 import { KeyRound, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import AppButton from "./ui/AppButton.vue";
-const props = withDefaults(defineProps<{ open: boolean; providerName: string; mode?: "create" | "edit"; initialRemark?: string }>(), {
+const props = withDefaults(defineProps<{
+  open: boolean;
+  providerName: string;
+  mode?: "create" | "edit";
+  initialRemark?: string;
+  saving?: boolean;
+  saveError?: string;
+}>(), {
   mode: "create",
   initialRemark: "",
 });
 const emit = defineEmits<{ close: []; save: [payload: { remark: string; value: string }] }>();
 const { t } = useI18n();
-const remark = ref(""); const value = ref(""); const error = ref("");
-watch(() => props.open, (open) => { if (open) { remark.value = props.initialRemark; value.value = ""; error.value = ""; } });
+const remark = ref("");
+const value = ref("");
+const error = ref("");
+watch(() => props.open, (open) => {
+  if (open) remark.value = props.initialRemark;
+  value.value = "";
+  error.value = "";
+});
+
+function close() {
+  if (!props.saving) emit("close");
+}
+
 function submit() {
+  if (props.saving) return;
   const nextRemark = remark.value.trim();
   const nextValue = value.value.trim();
   if (props.mode === "create" && !nextValue) { error.value = t("keyDialog.errors.keyRequired"); return; }
@@ -19,20 +38,21 @@ function submit() {
     error.value = t("keyDialog.errors.noChanges");
     return;
   }
+  error.value = "";
   emit("save", { remark: nextRemark, value: nextValue });
 }
 </script>
 <template>
   <Teleport to="body">
     <Transition name="key-dialog-fade">
-      <div v-if="open" class="dialog-backdrop" @click.self="emit('close')">
-        <section class="key-dialog" role="dialog" aria-modal="true">
-          <header><div><h2>{{ t(mode === 'edit' ? 'keyDialog.editTitle' : 'keyDialog.addTitle') }}</h2><p>{{ providerName }}</p></div><AppButton variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="emit('close')"><X :size="16" :stroke-width="2" /></AppButton></header>
-          <form @submit.prevent="submit">
-            <label>{{ t("keyDialog.remark") }}<input v-model="remark" maxlength="64" :placeholder="t('keyDialog.remarkPlaceholder')" /></label>
-            <label>{{ t(mode === 'edit' ? 'keyDialog.newKey' : 'keyDialog.key') }}<input v-model="value" type="password" autocomplete="new-password" spellcheck="false" :placeholder="t(mode === 'edit' ? 'common.optional' : 'keyDialog.keyPlaceholder')" /></label>
-            <p v-if="error" class="form-error">{{ error }}</p>
-            <footer><AppButton variant="secondary" type="button" @click="emit('close')">{{ t("common.cancel") }}</AppButton><AppButton variant="primary" type="submit"><KeyRound :size="15" :stroke-width="2" />{{ t(mode === 'edit' ? 'keyDialog.saveChanges' : 'keyDialog.saveKey') }}</AppButton></footer>
+      <div v-if="open" class="dialog-backdrop" @click.self="close">
+        <section class="key-dialog" role="dialog" aria-modal="true" @keydown.esc.stop="close">
+          <header><div><h2>{{ t(mode === 'edit' ? 'keyDialog.editTitle' : 'keyDialog.addTitle') }}</h2><p>{{ providerName }}</p></div><AppButton variant="ghost" size="icon-sm" :aria-label="t('common.close')" :disabled="saving" @click="close"><X :size="16" :stroke-width="2" /></AppButton></header>
+          <form :aria-busy="saving" @submit.prevent="submit">
+            <label>{{ t("keyDialog.remark") }}<input v-model="remark" maxlength="64" :disabled="saving" :placeholder="t('keyDialog.remarkPlaceholder')" /></label>
+            <label>{{ t(mode === 'edit' ? 'keyDialog.newKey' : 'keyDialog.key') }}<input v-model="value" type="password" autocomplete="new-password" spellcheck="false" :disabled="saving" :placeholder="t(mode === 'edit' ? 'common.optional' : 'keyDialog.keyPlaceholder')" /></label>
+            <p v-if="error || saveError" class="form-error" role="alert">{{ error || saveError }}</p>
+            <footer><AppButton variant="secondary" type="button" :disabled="saving" @click="close">{{ t("common.cancel") }}</AppButton><AppButton variant="primary" type="submit" :loading="saving"><KeyRound :size="15" :stroke-width="2" />{{ t(mode === 'edit' ? 'keyDialog.saveChanges' : 'keyDialog.saveKey') }}</AppButton></footer>
           </form>
         </section>
       </div>

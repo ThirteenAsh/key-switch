@@ -99,6 +99,13 @@ CI 與發布建置使用 Node.js 22，執行 `npm run test:frontend`。發布標
 
 供應商與 Key 中繼資料先寫入同目錄的暫存檔並同步至磁碟，再以原子操作取代正式檔案。
 
+### Linux 密鑰庫
+
+- 新增 Key 時優先儲存至 Secret Service 的預設密鑰庫。密鑰庫鎖定時由桌面系統顯示原生解鎖視窗。
+- 只有 `ReadAlias("default")` 傳回 `/` 時，才重複使用名為 `Key Switch` 的密鑰庫，或在首次使用時建立它。建立時使用空別名，系統預設密鑰庫設定維持原樣。GNOME 可能顯示原生視窗讓使用者設定密鑰庫密碼。
+- 兩種密鑰庫都使用 `service=com.app.key-switch` 與 `username=<Key ID>`。舊 Key 可直接讀取、更新或刪除，無需遷移。
+- 憑據寫入成功後才儲存清單記錄。清單儲存失敗時嘗試刪除本次寫入的憑據。使用者取消原生提示、密鑰庫拒絕存取或 Secret Service 無法使用時，儲存對話框會顯示對應原因並允許重試。
+
 ### 使用者環境變數
 
 - Windows 與 Linux 的 Key 清單提供「設為環境變數」。每個供應商使用一個變數名稱，切換 Key 時取代同名變數。新增內建供應商時使用 `src-tauri/src/environment_variables.rs` 中的預設名稱，之後可在編輯頁面更改。Claude 與 Anthropic 共用 `ANTHROPIC_API_KEY`，Gemini 與 AI Studio 共用 `GEMINI_API_KEY`。

@@ -47,7 +47,6 @@ const enUS = {
     systemdDescription: "Set this key for new processes started by the systemd user manager.",
     removeTitle: "Remove environment variable",
     confirmRemove: "Remove {name} from the user environment?",
-    systemdSaved: "Set {name}. New processes started by the systemd user manager will inherit it.",
     systemdRemoved: "Removed {name} from the systemd user session.",
     remove: "Remove",
     removed: "Removed {name}. Restart the terminal or app that uses it.",
@@ -57,7 +56,7 @@ const enUS = {
     confirmOverwrite: "{name} already has a different value. Replace it?",
     write: "Set variable",
     overwrite: "Replace value",
-    saved: "Set {name}. Restart the terminal or app that needs this key.",
+    saved: "{name} set",
   },
   keyDialog: { unnamed: "Unnamed key", addTitle: "Add API key", editTitle: "Edit API key", remark: "Note", remarkPlaceholder: "For example: Development", key: "API Key", newKey: "New API Key", keyPlaceholder: "Paste API key", saveKey: "Save key", saveChanges: "Save changes", errors: { keyRequired: "Enter an API key", noChanges: "Change the note or enter a new API key" } },
   providerDialog: {
@@ -75,6 +74,8 @@ const enUS = {
     waitingForChoice: "Waiting for connection choice",
     stable: "Stable", available: "New version v{version} available", current: "Current version v{version}", view: "View update", remindLater: "Remind me later", later: "Later", downloadAndInstall: "Download and install", downloading: "Downloading update", timeout: "Download timed out. Check your network and try again.", failed: "Update download failed. Try again later." },
   errors: {
+    keyringPromptCancelled: "The credential store prompt was cancelled. Try saving again.",
+    keyringAccessDenied: "The system credential store denied access. Grant access or unlock it and try again.",
     environmentUnsupported: "User environment variables are unavailable for this platform or provider",
     environmentSessionUnavailable: "Could not connect to the systemd user manager. Use a Linux session with a running systemd user manager",
     environmentNameInvalid: "Use 1 to 128 ASCII letters, digits, or underscores. Start with a letter or underscore",

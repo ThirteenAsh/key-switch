@@ -36,6 +36,8 @@ const copiedKeyId = ref<string | null>(null);
 const checkingProviderId = ref<string | null>(null);
 const keyDialogProvider = ref<ProviderSummary | null>(null);
 const editingKey = ref<ApiKeySummary | null>(null);
+const savingKey = ref(false);
+const keySaveError = ref("");
 const deleteTarget = ref<{ providerId: string; keyId: string } | null>(null);
 const environmentTarget = ref<{
   key: ApiKeySummary;
@@ -136,9 +138,9 @@ function environmentVariableUpdated(name: string, removed = false) {
   const systemdUser = environmentTarget.value?.scope === "systemdUser";
   environmentTarget.value = null;
   environmentRefresh.value++;
-  const message = systemdUser
-    ? (removed ? "environmentVariable.systemdRemoved" : "environmentVariable.systemdSaved")
-    : (removed ? "environmentVariable.removed" : "environmentVariable.saved");
+  const message = removed
+    ? (systemdUser ? "environmentVariable.systemdRemoved" : "environmentVariable.removed")
+    : "environmentVariable.saved";
   notify(t(message, { name }));
 }
 
@@ -198,10 +200,13 @@ function openEditKeyDialog(provider: ProviderSummary, key: ApiKeySummary) {
 function closeKeyDialog() {
   keyDialogProvider.value = null;
   editingKey.value = null;
+  keySaveError.value = "";
 }
 
 async function saveKey(payload: { remark: string; value: string }) {
-  if (!keyDialogProvider.value) return;
+  if (!keyDialogProvider.value || savingKey.value) return;
+  savingKey.value = true;
+  keySaveError.value = "";
   try {
     if (editingKey.value) {
       const keyWasReplaced = Boolean(payload.value);
@@ -216,7 +221,9 @@ async function saveKey(payload: { remark: string; value: string }) {
       notify(t("dashboard.notices.keySaved"));
     }
   } catch (error) {
-    notify(translateAppError(error, editingKey.value ? "dashboard.notices.editSaveFailed" : "dashboard.notices.keySaveFailed"));
+    keySaveError.value = translateAppError(error, editingKey.value ? "dashboard.notices.editSaveFailed" : "dashboard.notices.keySaveFailed");
+  } finally {
+    savingKey.value = false;
   }
 }
 
@@ -428,6 +435,8 @@ async function addCustomProvider(input: CustomProviderInput) {
       :provider-name="keyDialogProvider?.name ?? ''"
       :mode="editingKey ? 'edit' : 'create'"
       :initial-remark="editingKey?.remark ?? ''"
+      :saving="savingKey"
+      :save-error="keySaveError"
       @close="closeKeyDialog"
       @save="saveKey"
     />

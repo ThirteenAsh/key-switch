@@ -99,6 +99,13 @@ Runtime data is stored in Tauri's per-user application data directory:
 
 Provider and key metadata is written to a temporary file in the same directory and synced to disk before atomically replacing the data file.
 
+### Linux credential store
+
+- New keys are saved to the default Secret Service collection when it exists. The desktop shows a native unlock prompt if the collection is locked.
+- Only when `ReadAlias("default")` returns `/` does the app reuse a collection named `Key Switch` or create it on first use. The app creates it with an empty alias, preserving the system default setting. GNOME may show a native prompt to set a password for the collection.
+- Items in either collection use `service=com.app.key-switch` and `username=<Key ID>`. Existing keys can be read, updated, or deleted without migration.
+- List records are saved after the credential write succeeds. If saving the record fails, the app attempts to delete the new credential. If the user dismisses the native prompt, the store denies access, or Secret Service is unavailable, the save dialog shows the reason and allows a retry.
+
 ### User environment variables
 
 - The Windows and Linux key lists offer **Set as environment variable**. Each provider uses one variable name, and switching keys replaces its value. Built-in providers use the preset in `src-tauri/src/environment_variables.rs` when added. You can change the name in the edit dialog. Claude and Anthropic share `ANTHROPIC_API_KEY`, and Gemini and AI Studio share `GEMINI_API_KEY`.

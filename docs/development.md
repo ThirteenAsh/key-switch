@@ -99,6 +99,13 @@ CI 和发布构建使用 Node.js 22，运行 `npm run test:frontend`。发布标
 
 供应商与 Key 元数据先写入同目录的临时文件并同步落盘，再原子替换正式文件。
 
+### Linux 密钥库
+
+- 新增 Key 时优先保存到 Secret Service 的默认密钥库。密钥库锁定时由桌面系统显示原生解锁窗口。
+- 只有 `ReadAlias("default")` 返回 `/` 时，才复用名为 `Key Switch` 的密钥库，或在首次使用时创建它。创建时使用空别名，系统默认密钥库设置保持原样。GNOME 可能弹出原生窗口让用户设置密钥库密码。
+- 两种密钥库都使用 `service=com.app.key-switch` 和 `username=<Key ID>`。旧 Key 可直接读取、更新或删除，无需迁移。
+- 凭据写入成功后才保存列表记录。列表保存失败时尝试删除本次写入的凭据。用户取消原生提示、密钥库拒绝访问或 Secret Service 不可用时，保存弹窗显示对应原因并允许重试。
+
 ### 用户环境变量
 
 - Windows 和 Linux 的 Key 列表提供「设为环境变量」。每个供应商使用一个变量名，切换 Key 时替换同名变量。内置供应商新增时直接使用 `src-tauri/src/environment_variables.rs` 中的预设名，之后可在编辑页面更改。Claude 与 Anthropic 共用 `ANTHROPIC_API_KEY`，Gemini 与 AI Studio 共用 `GEMINI_API_KEY`。

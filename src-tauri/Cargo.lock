@@ -2284,6 +2284,7 @@ dependencies = [
  "keyring",
  "regex",
  "reqwest",
+ "secret-service",
  "serde",
  "serde_json",
  "tauri",
@@ -2297,6 +2298,7 @@ dependencies = [
  "windows-registry",
  "windows-result 0.4.1",
  "windows-sys 0.61.2",
+ "zbus",
 ]
 
 [[package]]

@@ -39,3 +39,5 @@ windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] 
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gio = "0.18.4"
+secret-service = "5.1"
+zbus = "5"
