@@ -5,12 +5,13 @@ import { useI18n } from "vue-i18n";
 import { removeApiKeyEnvironmentVariable } from "../api/app";
 import { translateAppError } from "../i18n/errors";
 import { useDashboardStore } from "../stores/dashboard";
-import type { ApiKeySummary } from "../types/domain";
+import type { ApiKeySummary, EnvironmentVariableScope } from "../types/domain";
 import AppButton from "./ui/AppButton.vue";
 
 const props = defineProps<{
   target: ApiKeySummary | null;
   variableName: string | null;
+  scope: EnvironmentVariableScope | null;
   mode: "write" | "overwrite" | "remove";
 }>();
 const emit = defineEmits<{ close: []; saved: [name: string]; removed: [name: string] }>();
@@ -98,7 +99,9 @@ async function submit() {
         <p v-if="removing" id="environment-dialog-description" class="variable-name">
           {{ t("environmentVariable.confirmRemove", { name: variableName }) }}
         </p>
-        <p v-else id="environment-dialog-description">{{ t("environmentVariable.description") }}</p>
+        <p v-else id="environment-dialog-description">
+          {{ t(scope === "systemdUser" ? "environmentVariable.systemdDescription" : "environmentVariable.description") }}
+        </p>
         <label v-if="!removing && !variableName && !overwriteName">
           {{ t("environmentVariable.name") }}
           <input

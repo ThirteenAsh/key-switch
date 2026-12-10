@@ -29,7 +29,7 @@ async function loadModule(path, dependencies) {
 function provider(id, name = id) {
   return {
     id, name, abbreviation: id, tone: "gray", kind: "custom",
-    environmentVariableName: null, environmentVariableSupported: true,
+    environmentVariableName: null, environmentVariableScope: "windowsUser",
     validation: { mode: "none" }, validationSupported: false, keys: [],
   };
 }

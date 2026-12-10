@@ -1,6 +1,6 @@
 [package]
 name = "key-switch"
-version = "1.2.0"
+version = "1.2.1"
 description = "Key Switch desktop application"
 edition = "2021"
 
@@ -36,3 +36,6 @@ tempfile = "3"
 windows-registry = "0.6.1"
 windows-result = "0.4.1"
 windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.18.4"

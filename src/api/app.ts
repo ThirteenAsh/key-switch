@@ -121,7 +121,7 @@ export async function openUsageGuide(): Promise<void> {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 export const clearLogs = () => desktopInvoke<void>("clear_logs");
-export const createProvider = (input: Omit<ProviderSummary, "keys" | "validationSupported" | "environmentVariableName" | "environmentVariableSupported">
+export const createProvider = (input: Omit<ProviderSummary, "keys" | "validationSupported" | "environmentVariableName" | "environmentVariableScope">
   & { environmentVariableName?: string }) => desktopInvoke<ProviderSummary>("create_provider", { input });
 export const updateProvider = (input: UpdateProviderInput) => desktopInvoke<ProviderSummary>("update_provider", { input });
 export const deleteProvider = (providerId: string) => desktopInvoke<void>("delete_provider", { providerId });

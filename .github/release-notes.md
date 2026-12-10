@@ -1,10 +1,11 @@
 ## Key Switch v{{VERSION}}
 
-Key Switch 是一款本地 API Key 管理桌面应用。v{{VERSION}} 为 Windows 版加入用户环境变量管理。
+Key Switch 是一款本地 API Key 管理桌面应用。v{{VERSION}} 将环境变量管理扩展到具有 systemd 用户会话的 Linux。
 
 ### 改进
 
-- 可将每个供应商的一条 Key 写入 Windows 用户环境变量。
+- Linux 版可检测、写入、覆盖和移除 systemd 用户会话中的 Key。由该用户服务管理器启动的新进程继承变量。
+- 新增内置供应商时直接使用预设变量名，可在编辑页面调整。
 
 ### 下载
 

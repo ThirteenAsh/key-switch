@@ -36,6 +36,7 @@ export const appErrorTranslationKeys = {
   API_KEY_NOT_FOUND: "errors.apiKeyNotFound",
   CLIPBOARD_WRITE_FAILED: "errors.clipboardWriteFailed",
   ENVIRONMENT_UNSUPPORTED: "errors.environmentUnsupported",
+  ENVIRONMENT_SESSION_UNAVAILABLE: "errors.environmentSessionUnavailable",
   ENVIRONMENT_NAME_INVALID: "errors.environmentNameInvalid",
   ENVIRONMENT_NAME_RESERVED: "errors.environmentNameReserved",
   ENVIRONMENT_VALUE_INVALID: "errors.environmentValueInvalid",
