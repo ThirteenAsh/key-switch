@@ -20,6 +20,8 @@ npm install
 npm run tauri:dev
 ```
 
+During development, Vite and Tauri default to `http://127.0.0.1:1420` to avoid resolving `localhost` to different loopback addresses.
+
 To work on the frontend only:
 
 ```bash

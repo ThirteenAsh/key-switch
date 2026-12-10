@@ -20,6 +20,8 @@ npm install
 npm run tauri:dev
 ```
 
+開發時，Vite 與 Tauri 預設使用 `http://127.0.0.1:1420`，避免 `localhost` 解析到不同的回環位址。
+
 如果只需要除錯前端介面，可以執行：
 
 ```bash
