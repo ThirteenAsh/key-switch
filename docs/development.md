@@ -20,6 +20,8 @@ npm install
 npm run tauri:dev
 ```
 
+开发时，Vite 与 Tauri 默认使用 `http://127.0.0.1:1420`，避免 `localhost` 解析到不同的回环地址。
+
 如果只调试前端界面，可以执行：
 
 ```bash
@@ -49,7 +51,7 @@ cargo clippy --all-targets --all-features --locked -- -D warnings
 
 ### 版本与发布
 
-当前应用版本为 `1.2.0`。更新版本时同步 `package.json`、`package-lock.json` 根包版本、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 的应用包版本、`src-tauri/tauri.conf.json` 及 Windows WiX 版本，并更新四份 README 版本徽章与发布流程默认标签。
+当前应用版本为 `1.2.1`。更新版本时同步 `package.json`、`package-lock.json` 根包版本、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 的应用包版本、`src-tauri/tauri.conf.json` 及 Windows WiX 版本，并更新四份 README 版本徽章与发布流程默认标签。
 
 界面版本回退值读取 `package.json`，Rust 请求头使用 `CARGO_PKG_VERSION`；不再单独维护版本字符串。实际桌面版本仍以 Tauri 返回的信息为准。
 
@@ -99,15 +101,22 @@ CI 和发布构建使用 Node.js 22，运行 `npm run test:frontend`。发布标
 
 供应商与 Key 元数据先写入同目录的临时文件并同步落盘，再原子替换正式文件。
 
-### Windows 用户环境变量
+### Linux 密钥库
 
-- Windows 版 Key 列表提供「设为环境变量」。每个供应商使用一个变量名，切换 Key 时替换同名变量。内置名称按供应商 ID 在 `src-tauri/src/environment_variables.rs` 中定义。Claude 与 Anthropic 共用 `ANTHROPIC_API_KEY`，Gemini 与 AI Studio 共用 `GEMINI_API_KEY`。
-- 新增和编辑供应商时可填写变量名。留空时，内置供应商使用预设名，自定义供应商在首次写入时填写并在成功后记住。名称支持 1 至 128 个英文字母、数字和下划线，首字符必须是字母或下划线，系统保留名称不可用。供应商元数据的 `environmentVariableName` 只保存自定义名称，旧记录缺少此字段时沿用同样的默认行为。
-- `create_provider` 接受可选的 `environmentVariableName`。更新时，省略字段会保留已保存的名称，传空字符串会清除自定义名称。更改名称仅更新供应商元数据，已经导出的值继续由 Windows 保存。
-- `set_api_key_environment_variable` 接收供应商 ID、Key ID、可选变量名和可选的已确认覆盖的变量名。Rust 验证归属，从密钥库读取完整 Key，并写入 `HKEY_CURRENT_USER\Environment` 的字符串值。存在不同值时先返回 `overwriteRequired` 请求确认。保存名称失败时尝试恢复原值及类型，回滚失败会单独报告。
-- 进入供应商或更新 Key 与环境变量后，主页面通过 `get_provider_environment_status` 读取该供应商的 Windows 用户变量。Rust 将注册表中的普通字符串值与密钥库中的完整值精确比对，返回变量是否存在及匹配的 Key ID。对应终端按钮显示实心蓝色。点击终端按钮时重新读取状态，已有不同值时直接显示覆盖确认。
-- 点击已激活的终端按钮会打开移除确认。确认后，`remove_api_key_environment_variable` 按供应商 ID、Key ID 和确认的变量名重新校验，并在同一注册表事务中比较并移除仍匹配的用户变量。密钥库凭据与供应商变量名继续可用。注册表中已无该变量时视为成功，变量值已变化时显示错误。
-- Rust 串行处理供应商数据写入，避免 Key 检测的旧快照覆盖新保存的变量名。变量更新后广播 Windows 设置变更，终端或目标应用需要重新启动才能读取新值。导出的值由 Windows 独立保存，可在 Windows 用户环境变量设置中清除。
+- 新增 Key 时优先保存到 Secret Service 的默认密钥库。密钥库锁定时由桌面系统显示原生解锁窗口。
+- 只有 `ReadAlias("default")` 返回 `/` 时，才复用名为 `Key Switch` 的密钥库，或在首次使用时创建它。创建时使用空别名，系统默认密钥库设置保持原样。GNOME 可能弹出原生窗口让用户设置密钥库密码。
+- 两种密钥库都使用 `service=com.app.key-switch` 和 `username=<Key ID>`。旧 Key 可直接读取、更新或删除，无需迁移。
+- 凭据写入成功后才保存列表记录。列表保存失败时尝试删除本次写入的凭据。用户取消原生提示、密钥库拒绝访问或 Secret Service 不可用时，保存弹窗显示对应原因并允许重试。
+
+### 用户环境变量
+
+- Windows 和 Linux 的 Key 列表提供「设为环境变量」。每个供应商使用一个变量名，切换 Key 时替换同名变量。内置供应商新增时直接使用 `src-tauri/src/environment_variables.rs` 中的预设名，之后可在编辑页面更改。Claude 与 Anthropic 共用 `ANTHROPIC_API_KEY`，Gemini 与 AI Studio 共用 `GEMINI_API_KEY`。
+- 自定义供应商新增和编辑时可选填变量名。首次写入仍可填写名称，写入成功后记住。名称支持 1 至 128 个英文字母、数字和下划线，首字符必须是字母或下划线。系统保留名称不可用。
+- `create_provider` 和 `update_provider` 接受可选的 `environmentVariableName`。更新时省略字段会保留配置，传空字符串会清除自定义名称。旧记录缺少字段时沿用默认行为。改名只更新供应商元数据。
+- `set_api_key_environment_variable` 接受供应商 ID、Key ID、可选变量名和可选的已确认覆盖的变量名。Rust 验证归属并读取密钥库。已有不同值时先返回 `overwriteRequired`。供应商数据写入串行处理，记忆名称失败时尝试恢复原变量值。
+- `get_provider_environment_status` 只返回变量是否存在及匹配的 Key ID。进入供应商、更新 Key 或点击终端按钮时刷新状态。匹配的按钮显示实心蓝色，可打开移除确认。已有不同值时直接显示覆盖确认。
+- Windows 使用 `HKEY_CURRENT_USER\\Environment` 保存变量，变量名不区分大小写。移除命令在注册表事务中核对完整值后删除。写入或移除后广播设置变更，目标进程重新启动后读取新值。
+- Linux 通过 D-Bus 读写当前 [systemd 用户服务管理器](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html) 的会话环境，变量名区分大小写。移除按完整的名称和值匹配，保留已被其他程序替换的值。Key 值在用户服务管理器运行期间有效，变量名继续持久保存。由该管理器启动的新进程继承更新。在具有用户 D-Bus 总线的桌面会话中，可用 `systemd-run --user --pty --wait bash` 启动一个继承该环境的终端会话。
 
 ### 应用设置
 
@@ -200,7 +209,7 @@ CI 和发布构建使用 Node.js 22，运行 `npm run test:frontend`。发布标
 
 - 完整 API Key 只能由 Rust 侧读取和处理，不得进入日志、URL、DOM 持久状态、前端 Store、`localStorage` 或 `settings.json`。
 - 列表接口只返回掩码和非敏感元数据；敏感值保存到系统密钥库。
-- 复制、解密、检测和环境变量读写、移除必须在 Rust 侧完成，并尽量缩短明文生命周期。经用户确认，完整 Key 可作为 Windows 当前用户的环境变量保存。此值可被继承该环境的程序读取，不得进入命令行参数、应用数据文件或日志。
+- 复制、解密、检测和环境变量读写、移除必须在 Rust 侧完成，并尽量缩短明文生命周期。经用户确认，完整 Key 可进入 Windows 用户环境或 Linux 的 systemd 用户会话环境。继承该环境的进程可读取此值。命令行参数、应用数据文件、Shell 配置和日志均不得记录完整 Key。
 - 外部检测只访问明确允许的供应商端点，并设置超时、响应体上限和错误分类。
 - 设置文件只保存非敏感应用偏好；未来新增设置字段前必须进行敏感性审查。
 - 新增 Tauri 插件或系统能力前，检查 `src-tauri/capabilities/` 并坚持最小权限。

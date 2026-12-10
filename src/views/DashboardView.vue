@@ -26,7 +26,7 @@ import { useDashboardStore } from "../stores/dashboard";
 import { copyApiKey, getProviderEnvironmentStatus } from "../api/app";
 import { effectiveLocale } from "../i18n";
 import { translateAppError } from "../i18n/errors";
-import type { ApiKeySummary, CustomProviderInput, ProviderSummary } from "../types/domain";
+import type { ApiKeySummary, CustomProviderInput, EnvironmentVariableScope, ProviderSummary } from "../types/domain";
 
 const store = useDashboardStore();
 const { t } = useI18n();
@@ -36,10 +36,13 @@ const copiedKeyId = ref<string | null>(null);
 const checkingProviderId = ref<string | null>(null);
 const keyDialogProvider = ref<ProviderSummary | null>(null);
 const editingKey = ref<ApiKeySummary | null>(null);
+const savingKey = ref(false);
+const keySaveError = ref("");
 const deleteTarget = ref<{ providerId: string; keyId: string } | null>(null);
 const environmentTarget = ref<{
   key: ApiKeySummary;
   variableName: string | null;
+  scope: EnvironmentVariableScope;
   mode: "write" | "overwrite" | "remove";
 } | null>(null);
 const environmentKeyIds = ref(new Set<string>());
@@ -64,7 +67,7 @@ watch([() => provider.value?.id, () => provider.value?.environmentVariableName, 
   environmentReadError.value = null;
   readingEnvironmentKeys.value = false;
   const current = provider.value;
-  if (store.loading || !current?.environmentVariableSupported
+  if (store.loading || !current?.environmentVariableScope
     || !current.environmentVariableName || !current.keys.length) return;
 
   readingEnvironmentKeys.value = true;
@@ -99,9 +102,11 @@ async function handleCopy(keyId: string) {
 
 async function openEnvironmentDialog(selected: ProviderSummary, key: ApiKeySummary) {
   if (openingEnvironmentDialog || environmentTarget.value || provider.value?.id !== selected.id) return;
+  const scope = selected.environmentVariableScope;
+  if (!scope) return;
   const variableName = selected.environmentVariableName;
   if (!variableName) {
-    environmentTarget.value = { key, variableName, mode: "write" };
+    environmentTarget.value = { key, variableName, scope, mode: "write" };
     return;
   }
 
@@ -113,7 +118,7 @@ async function openEnvironmentDialog(selected: ProviderSummary, key: ApiKeySumma
     environmentReadError.value = null;
     environmentKeyIds.value = new Set(status.matchingKeyIds);
     const mode = environmentKeyIds.value.has(key.id) ? "remove" : status.hasValue ? "overwrite" : "write";
-    environmentTarget.value = { key, variableName, mode };
+    environmentTarget.value = { key, variableName, scope, mode };
   } catch (error) {
     if (selection === environmentSelection) {
       environmentReadError.value = error;
@@ -130,9 +135,13 @@ function closeEnvironmentDialog() {
 }
 
 function environmentVariableUpdated(name: string, removed = false) {
+  const systemdUser = environmentTarget.value?.scope === "systemdUser";
   environmentTarget.value = null;
   environmentRefresh.value++;
-  notify(t(removed ? "environmentVariable.removed" : "environmentVariable.saved", { name }));
+  const message = removed
+    ? (systemdUser ? "environmentVariable.systemdRemoved" : "environmentVariable.removed")
+    : "environmentVariable.saved";
+  notify(t(message, { name }));
 }
 
 async function handleRefreshProvider(providerId: string, event: MouseEvent) {
@@ -191,10 +200,13 @@ function openEditKeyDialog(provider: ProviderSummary, key: ApiKeySummary) {
 function closeKeyDialog() {
   keyDialogProvider.value = null;
   editingKey.value = null;
+  keySaveError.value = "";
 }
 
 async function saveKey(payload: { remark: string; value: string }) {
-  if (!keyDialogProvider.value) return;
+  if (!keyDialogProvider.value || savingKey.value) return;
+  savingKey.value = true;
+  keySaveError.value = "";
   try {
     if (editingKey.value) {
       const keyWasReplaced = Boolean(payload.value);
@@ -209,7 +221,9 @@ async function saveKey(payload: { remark: string; value: string }) {
       notify(t("dashboard.notices.keySaved"));
     }
   } catch (error) {
-    notify(translateAppError(error, editingKey.value ? "dashboard.notices.editSaveFailed" : "dashboard.notices.keySaveFailed"));
+    keySaveError.value = translateAppError(error, editingKey.value ? "dashboard.notices.editSaveFailed" : "dashboard.notices.keySaveFailed");
+  } finally {
+    savingKey.value = false;
   }
 }
 
@@ -248,9 +262,9 @@ async function openProviderPlatform(url: string) {
   }
 }
 
-async function addBuiltinProvider(providerId: string, environmentVariableName?: string) {
+async function addBuiltinProvider(providerId: string) {
   try {
-    if (!await store.addBuiltinProvider(providerId, effectiveLocale.value, environmentVariableName)) {
+    if (!await store.addBuiltinProvider(providerId, effectiveLocale.value)) {
       notify(t("dashboard.notices.providerConfigured"));
       return;
     }
@@ -326,7 +340,7 @@ async function addCustomProvider(input: CustomProviderInput) {
           </div>
         </div>
         <div v-if="visibleKeys.length" class="key-table-wrap provider-key-panel">
-          <table class="key-table" :class="{ 'key-table--environment': provider.environmentVariableSupported }" :aria-label="t('dashboard.keysForProvider', { name: provider.name })">
+          <table class="key-table" :class="{ 'key-table--environment': provider.environmentVariableScope }" :aria-label="t('dashboard.keysForProvider', { name: provider.name })">
             <thead>
               <tr>
                 <th>{{ t("dashboard.columns.remark") }}</th>
@@ -374,7 +388,7 @@ async function addCustomProvider(input: CustomProviderInput) {
                     <Copy v-else :size="15" :stroke-width="2" />
                   </AppButton>
                   <AppButton
-                    v-if="provider.environmentVariableSupported"
+                    v-if="provider.environmentVariableScope"
                     variant="ghost"
                     size="icon-sm"
                     :class="{ 'environment-key-active': environmentKeyIds.has(key.id) }"
@@ -421,12 +435,14 @@ async function addCustomProvider(input: CustomProviderInput) {
       :provider-name="keyDialogProvider?.name ?? ''"
       :mode="editingKey ? 'edit' : 'create'"
       :initial-remark="editingKey?.remark ?? ''"
+      :saving="savingKey"
+      :save-error="keySaveError"
       @close="closeKeyDialog"
       @save="saveKey"
     />
     <ConfirmDialog :open="Boolean(deleteTarget)" :title="t('dashboard.deleteKeyDialog.title')" :message="t('dashboard.deleteKeyDialog.message')" @close="deleteTarget = null" @confirm="deleteKey" />
     <EnvironmentVariableDialog :target="environmentTarget?.key ?? null" :variable-name="environmentTarget?.variableName ?? null"
-      :mode="environmentTarget?.mode ?? 'write'" @close="closeEnvironmentDialog"
+      :scope="environmentTarget?.scope ?? null" :mode="environmentTarget?.mode ?? 'write'" @close="closeEnvironmentDialog"
       @saved="environmentVariableUpdated" @removed="environmentVariableUpdated($event, true)" />
   </section>
 </template>

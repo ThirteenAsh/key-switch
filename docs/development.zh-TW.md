@@ -20,6 +20,8 @@ npm install
 npm run tauri:dev
 ```
 
+開發時，Vite 與 Tauri 預設使用 `http://127.0.0.1:1420`，避免 `localhost` 解析到不同的回環位址。
+
 如果只需要除錯前端介面，可以執行：
 
 ```bash
@@ -49,7 +51,7 @@ cargo clippy --all-targets --all-features --locked -- -D warnings
 
 ### 版本與發布
 
-目前應用程式版本為 `1.2.0`。更新版本時同步 `package.json`、`package-lock.json` 根套件版本、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 的應用套件版本、`src-tauri/tauri.conf.json` 及 Windows WiX 版本，並更新四份 README 版本徽章與發布流程預設標籤。
+目前應用程式版本為 `1.2.1`。更新版本時同步 `package.json`、`package-lock.json` 根套件版本、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 的應用套件版本、`src-tauri/tauri.conf.json` 及 Windows WiX 版本，並更新四份 README 版本徽章與發布流程預設標籤。
 
 介面版本回退值讀取 `package.json`，Rust 請求標頭使用 `CARGO_PKG_VERSION`；不再個別維護版本字串。實際桌面版本仍以 Tauri 回傳的資訊為準。
 
@@ -99,15 +101,22 @@ CI 與發布建置使用 Node.js 22，執行 `npm run test:frontend`。發布標
 
 供應商與 Key 中繼資料先寫入同目錄的暫存檔並同步至磁碟，再以原子操作取代正式檔案。
 
-### Windows 使用者環境變數
+### Linux 密鑰庫
 
-- Windows 版 Key 清單提供「設為環境變數」。每個供應商使用一個變數名稱，切換 Key 時取代同名變數。內建名稱依供應商 ID 在 `src-tauri/src/environment_variables.rs` 中定義。Claude 與 Anthropic 共用 `ANTHROPIC_API_KEY`，Gemini 與 AI Studio 共用 `GEMINI_API_KEY`。
-- 新增和編輯供應商時可填寫變數名稱。留空時，內建供應商使用預設名稱，自訂供應商在首次寫入時填寫並在成功後記住。名稱支援 1 至 128 個英文字母、數字與底線，首字元必須是字母或底線，系統保留名稱不可用。供應商中繼資料的 `environmentVariableName` 只儲存自訂名稱，舊記錄缺少此欄位時沿用相同的預設行為。
-- `create_provider` 接受選填的 `environmentVariableName`。更新時省略欄位會保留已儲存的名稱，傳入空字串會清除自訂名稱。更改名稱只會更新供應商中繼資料，已匯出的值繼續由 Windows 儲存。
-- `set_api_key_environment_variable` 接受供應商 ID、Key ID、選填的變數名稱和選填的已確認覆寫的變數名稱。Rust 驗證歸屬，從密鑰庫讀取完整 Key，並寫入 `HKEY_CURRENT_USER\Environment` 的字串值。存在不同值時先回傳 `overwriteRequired` 請求確認。儲存名稱失敗時嘗試還原原值與類型，還原失敗會另行回報。
-- 進入供應商或更新 Key 與環境變數後，主頁面透過 `get_provider_environment_status` 讀取該供應商的 Windows 使用者變數。Rust 將登錄中的一般字串值與密鑰庫中的完整值精確比對，回傳變數是否存在與相符的 Key ID。對應的終端機按鈕具有實心藍底。按一下終端機按鈕時重新讀取狀態，已有不同值時直接顯示覆寫確認。
-- 按一下已啟用的終端機按鈕會開啟移除確認。確認後，`remove_api_key_environment_variable` 依照供應商 ID、Key ID 與確認的變數名稱重新檢查，並在同一登錄交易中比對並移除仍相符的使用者變數。密鑰庫憑據與供應商變數名稱可繼續使用。登錄中已無該變數時視為成功，變數值已變更時顯示錯誤。
-- Rust 依序處理供應商資料寫入，避免 Key 檢查的舊快照覆寫新儲存的變數名稱。變數更新後廣播 Windows 設定變更，終端機或目標應用程式需重新啟動才能讀取新值。匯出的值由 Windows 獨立儲存，可在 Windows 使用者環境變數設定中清除。
+- 新增 Key 時優先儲存至 Secret Service 的預設密鑰庫。密鑰庫鎖定時由桌面系統顯示原生解鎖視窗。
+- 只有 `ReadAlias("default")` 傳回 `/` 時，才重複使用名為 `Key Switch` 的密鑰庫，或在首次使用時建立它。建立時使用空別名，系統預設密鑰庫設定維持原樣。GNOME 可能顯示原生視窗讓使用者設定密鑰庫密碼。
+- 兩種密鑰庫都使用 `service=com.app.key-switch` 與 `username=<Key ID>`。舊 Key 可直接讀取、更新或刪除，無需遷移。
+- 憑據寫入成功後才儲存清單記錄。清單儲存失敗時嘗試刪除本次寫入的憑據。使用者取消原生提示、密鑰庫拒絕存取或 Secret Service 無法使用時，儲存對話框會顯示對應原因並允許重試。
+
+### 使用者環境變數
+
+- Windows 與 Linux 的 Key 清單提供「設為環境變數」。每個供應商使用一個變數名稱，切換 Key 時取代同名變數。新增內建供應商時使用 `src-tauri/src/environment_variables.rs` 中的預設名稱，之後可在編輯頁面更改。Claude 與 Anthropic 共用 `ANTHROPIC_API_KEY`，Gemini 與 AI Studio 共用 `GEMINI_API_KEY`。
+- 新增和編輯自訂供應商時可選填變數名稱。首次寫入仍可填寫名稱，寫入成功後記住。名稱支援 1 至 128 個英文字母、數字與底線，首字元必須是字母或底線。系統保留名稱不可用。
+- `create_provider` 與 `update_provider` 接受選填的 `environmentVariableName`。更新時省略欄位會保留設定，傳入空字串會清除自訂名稱。舊記錄缺少欄位時沿用預設行為。更名只會更新供應商中繼資料。
+- `set_api_key_environment_variable` 接受供應商 ID、Key ID、選填的變數名稱和選填的已確認覆寫名稱。Rust 驗證歸屬並讀取密鑰庫。存在不同值時先回傳 `overwriteRequired`。供應商資料依序寫入，儲存名稱失敗時嘗試還原原值。
+- `get_provider_environment_status` 只回傳變數是否存在與相符的 Key ID。進入供應商、更新 Key 或按一下終端機按鈕時重新讀取狀態。相符按鈕具有實心藍底，可開啟移除確認。已有不同值時直接顯示覆寫確認。
+- Windows 使用 `HKEY_CURRENT_USER\\Environment` 儲存變數，變數名稱不區分大小寫。移除命令會在同一登錄交易中核對完整值後刪除。寫入或移除後會廣播設定變更，目標程序重新啟動後讀取新值。
+- Linux 透過 D-Bus 讀寫目前 [systemd 使用者服務管理員](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html) 的工作階段環境，變數名稱區分大小寫。移除時比對完整名稱與值，保留已遭其他程式取代的值。Key 值在使用者服務管理員執行期間有效，變數名稱會持續儲存。該管理員啟動的新程序會繼承更新。在具有使用者 D-Bus 匯流排的桌面工作階段中，可用 `systemd-run --user --pty --wait bash` 啟動繼承該環境的 Shell。
 
 ### 應用程式設定
 
@@ -200,7 +209,7 @@ CI 與發布建置使用 Node.js 22，執行 `npm run test:frontend`。發布標
 
 - 完整 API Key 只能由 Rust 側讀取和處理，不得進入日誌、URL、DOM 持久狀態、前端 Store、`localStorage` 或 `settings.json`。
 - 清單命令只回傳掩碼和非敏感中繼資料；敏感值保存到系統密鑰庫。
-- 複製、解密、檢查和環境變數讀寫、移除必須在 Rust 側完成，並盡量縮短明文存活時間。經使用者確認，完整 Key 可儲存至目前 Windows 使用者的環境變數。繼承該環境的程式可以讀取此值，不得將此值放入命令列引數、應用程式資料檔案或日誌。
+- 複製、解密、檢查和環境變數讀寫、移除必須在 Rust 側完成，並盡量縮短明文存活時間。經使用者確認，完整 Key 可進入 Windows 使用者環境或 Linux 的 systemd 使用者工作階段環境。繼承該環境的程序可以讀取此值。命令列引數、應用程式資料檔案、Shell 設定和日誌均不得記錄完整 Key。
 - 外部檢測只能存取明確允許的供應商端點，並設定逾時、回應內容大小上限和錯誤分類。
 - 設定檔只保存非敏感應用程式偏好；未來新增設定欄位前必須進行敏感性審查。
 - 新增 Tauri 外掛或系統能力前，檢查 `src-tauri/capabilities/` 並維持最小權限。

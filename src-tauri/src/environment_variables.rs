@@ -29,10 +29,30 @@ pub(crate) struct EnvironmentWriteResult {
     pub overwrite_required: bool,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) enum EnvironmentValue {
     Plain(String),
+    #[cfg(any(windows, test))]
     Other,
+}
+
+pub(crate) fn scope() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("windowsUser")
+    } else if cfg!(target_os = "linux") {
+        Some("systemdUser")
+    } else {
+        None
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn same_name(first: &str, second: &str) -> bool {
+    if cfg!(windows) {
+        first.eq_ignore_ascii_case(second)
+    } else {
+        first == second
+    }
 }
 
 pub(crate) fn normalize_name(name: &str) -> Result<Option<String>, &'static str> {
@@ -71,12 +91,38 @@ pub(crate) fn validate_name(name: &str) -> Result<(), &'static str> {
     ) {
         return Err("环境变量名称为系统保留名称");
     }
+    #[cfg(target_os = "linux")]
+    if name.starts_with("LD_")
+        || name.starts_with("SYSTEMD_")
+        || matches!(
+            name,
+            "BASH_ENV"
+                | "ENV"
+                | "GCONV_PATH"
+                | "GLIBC_TUNABLES"
+                | "HOME"
+                | "SHELL"
+                | "USER"
+                | "LOGNAME"
+                | "DISPLAY"
+                | "WAYLAND_DISPLAY"
+                | "DBUS_SESSION_BUS_ADDRESS"
+                | "XDG_RUNTIME_DIR"
+                | "XDG_CONFIG_HOME"
+                | "XDG_CONFIG_DIRS"
+                | "XDG_DATA_HOME"
+                | "XDG_DATA_DIRS"
+                | "SSH_AUTH_SOCK"
+        )
+    {
+        return Err("环境变量名称为系统保留名称");
+    }
     Ok(())
 }
 
 #[cfg(windows)]
 mod windows {
-    use super::{validate_name, EnvironmentValue, EnvironmentWriteResult};
+    use super::{same_name, validate_name, EnvironmentValue, EnvironmentWriteResult};
     use crate::CommandError;
     use windows_registry::{Key, Transaction, Type, Value, CURRENT_USER};
     use windows_result::HRESULT;
@@ -103,7 +149,7 @@ mod windows {
         }
     }
 
-    pub(crate) fn read(name: &str) -> Result<Option<EnvironmentValue>, CommandError> {
+    pub(crate) async fn read(name: &str) -> Result<Option<EnvironmentValue>, CommandError> {
         validate_name(name)?;
         let key = match CURRENT_USER.open("Environment") {
             Ok(key) => key,
@@ -125,7 +171,7 @@ mod windows {
             .transpose()
     }
 
-    pub(crate) fn remove(name: &str, secret: &str) -> Result<bool, CommandError> {
+    pub(crate) async fn remove(name: &str, secret: &str) -> Result<bool, CommandError> {
         validate_name(name)?;
         let transaction = Transaction::new().map_err(|_| "无法移除 Windows 用户环境变量")?;
         let key = match CURRENT_USER
@@ -168,7 +214,7 @@ mod windows {
         Ok(true)
     }
 
-    pub(crate) fn write(
+    pub(crate) async fn write(
         name: String,
         secret: &str,
         confirmed_overwrite_name: Option<&str>,
@@ -187,7 +233,7 @@ mod windows {
         let previous = read_value(&key, &name)?;
         let next = Value::from(secret);
         let confirmed =
-            confirmed_overwrite_name.is_some_and(|confirmed| confirmed.eq_ignore_ascii_case(&name));
+            confirmed_overwrite_name.is_some_and(|confirmed| same_name(confirmed, &name));
         let outcome = persist_variable(
             previous.as_ref(),
             &next,
@@ -398,3 +444,8 @@ mod windows {
 
 #[cfg(windows)]
 pub(crate) use windows::{notify_change, read, remove, write};
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{read, remove, write};

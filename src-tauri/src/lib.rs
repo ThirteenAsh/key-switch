@@ -1,5 +1,7 @@
 mod diagnostics;
 mod environment_variables;
+#[cfg(target_os = "linux")]
+mod linux_keyring;
 mod update_network;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -36,6 +38,11 @@ struct CommandError {
 }
 
 impl CommandError {
+    fn from_code(code: &'static str) -> Self {
+        diagnostics::record("ERROR", "native_command_failed", &format!("code={code}"));
+        Self { code }
+    }
+
     fn from_message(message: &str) -> Self {
         let code = command_error_code(message);
         diagnostics::record(
@@ -156,17 +163,33 @@ fn command_error_code(message: &str) -> &'static str {
         "ENVIRONMENT_NAME_RESERVED"
     } else if message == "API Key 无法用作环境变量值" {
         "ENVIRONMENT_VALUE_INVALID"
-    } else if message == "Windows 用户环境变量已被其他程序修改" {
-        "ENVIRONMENT_CHANGED"
-    } else if message == "无法回滚 Windows 用户环境变量" {
-        "ENVIRONMENT_ROLLBACK_FAILED"
-    } else if message == "无法读取 Windows 用户环境变量" {
-        "ENVIRONMENT_READ_FAILED"
-    } else if message == "无法移除 Windows 用户环境变量" {
-        "ENVIRONMENT_REMOVE_FAILED"
     } else if matches!(
         message,
-        "无法打开 Windows 用户环境变量" | "无法写入 Windows 用户环境变量"
+        "Windows 用户环境变量已被其他程序修改" | "用户环境变量已被其他程序修改"
+    ) {
+        "ENVIRONMENT_CHANGED"
+    } else if matches!(
+        message,
+        "无法回滚 Windows 用户环境变量" | "无法回滚 Linux 用户环境变量"
+    ) {
+        "ENVIRONMENT_ROLLBACK_FAILED"
+    } else if matches!(
+        message,
+        "无法读取 Windows 用户环境变量" | "无法读取 Linux 用户环境变量"
+    ) {
+        "ENVIRONMENT_READ_FAILED"
+    } else if matches!(
+        message,
+        "无法移除 Windows 用户环境变量" | "无法移除 Linux 用户环境变量"
+    ) {
+        "ENVIRONMENT_REMOVE_FAILED"
+    } else if message == "无法连接 systemd 用户会话" {
+        "ENVIRONMENT_SESSION_UNAVAILABLE"
+    } else if matches!(
+        message,
+        "无法打开 Windows 用户环境变量"
+            | "无法写入 Windows 用户环境变量"
+            | "无法写入 Linux 用户环境变量"
     ) {
         "ENVIRONMENT_WRITE_FAILED"
     } else if message.starts_with("无法读取设置文件") {
@@ -295,7 +318,7 @@ struct ProviderSummary {
     kind: String,
     platform_url: Option<String>,
     environment_variable_name: Option<String>,
-    environment_variable_supported: bool,
+    environment_variable_scope: Option<&'static str>,
     validation: ValidationConfig,
     validation_supported: bool,
     keys: Vec<ApiKeySummary>,
@@ -728,14 +751,18 @@ fn mask(value: &str) -> String {
     )
 }
 fn key_summary(key: &ApiKeyRecord) -> Result<ApiKeySummary, String> {
-    Ok(ApiKeySummary {
+    Ok(key_summary_with_value(key, &key_value(key)?))
+}
+
+fn key_summary_with_value(key: &ApiKeyRecord, value: &str) -> ApiKeySummary {
+    ApiKeySummary {
         id: key.id.clone(),
         provider_id: key.provider_id.clone(),
         remark: key.remark.clone(),
-        masked_value: mask(&key_value(key)?),
+        masked_value: mask(value),
         status: key.status.clone(),
         check_error_code: key.check_error_code.clone(),
-    })
+    }
 }
 fn provider_environment_variable_name(provider: &ProviderRecord) -> Option<&str> {
     provider.environment_variable_name.as_deref().or_else(|| {
@@ -754,31 +781,28 @@ struct ProviderEnvironmentStatus {
     matching_key_ids: Vec<String>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn provider_environment_status(
     provider: &ProviderRecord,
-    read_environment: impl FnOnce(
-        &str,
-    ) -> Result<
-        Option<environment_variables::EnvironmentValue>,
-        CommandError,
-    >,
+    value: Option<environment_variables::EnvironmentValue>,
     read_key: impl Fn(&ApiKeyRecord) -> Result<String, String>,
 ) -> Result<ProviderEnvironmentStatus, CommandError> {
+    use environment_variables::EnvironmentValue;
     let mut status = ProviderEnvironmentStatus::default();
-    let Some(name) = provider_environment_variable_name(provider) else {
-        return Ok(status);
-    };
-    let Some(value) = read_environment(name)? else {
+    let Some(value) = value else {
         return Ok(status);
     };
     status.has_value = true;
-    if let environment_variables::EnvironmentValue::Plain(value) = value {
-        for key in &provider.keys {
-            if read_key(key)? == value {
-                status.matching_key_ids.push(key.id.clone());
+    match value {
+        EnvironmentValue::Plain(value) => {
+            for key in &provider.keys {
+                if read_key(key)? == value {
+                    status.matching_key_ids.push(key.id.clone());
+                }
             }
         }
+        #[cfg(any(windows, test))]
+        EnvironmentValue::Other => {}
     }
     Ok(status)
 }
@@ -795,8 +819,8 @@ fn summary(provider: &ProviderRecord) -> Result<ProviderSummary, String> {
         kind: provider.kind.clone(),
         platform_url: provider.platform_url.clone(),
         environment_variable_name: environment_variable_name.map(str::to_owned),
-        environment_variable_supported: cfg!(windows)
-            && (provider.kind == "custom" || environment_variable_name.is_some()),
+        environment_variable_scope: environment_variables::scope()
+            .filter(|_| provider.kind == "custom" || environment_variable_name.is_some()),
         validation: provider.validation.clone(),
         validation_supported,
         keys: provider
@@ -1171,7 +1195,7 @@ async fn validate_key(
 mod tests {
     use super::{
         apply_provider_update, build_validation_request, classify_validation_status,
-        command_error_code, load_settings_from_file, normalize_validation_config,
+        command_error_code, commit_new_key, load_settings_from_file, normalize_validation_config,
         parse_safe_validation_url, provider_environment_status, provider_environment_variable_name,
         sanitize_client_log_detail, save_data_to_file, save_settings_to_file, summary,
         valid_client_log_event, valid_client_log_level, valid_header_name, valid_locale_preference,
@@ -1183,6 +1207,22 @@ mod tests {
     use base64::Engine as _;
     use reqwest::StatusCode;
     use std::{fs, process};
+
+    #[test]
+    fn new_key_metadata_failure_rolls_back_the_credential() {
+        let deleted = std::cell::Cell::new(false);
+        let error = commit_new_key(
+            || Err("无法保存本地数据".into()),
+            || {
+                deleted.set(true);
+                true
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "DATA_SAVE_FAILED");
+        assert!(deleted.get());
+        assert!(commit_new_key(|| Ok(()), || panic!("deleted a saved credential")).is_ok());
+    }
 
     #[test]
     fn classifies_key_validation_responses() {
@@ -1258,8 +1298,8 @@ mod tests {
         assert_eq!(
             summary(&data.providers[1])
                 .unwrap()
-                .environment_variable_supported,
-            cfg!(windows)
+                .environment_variable_scope,
+            super::environment_variables::scope()
         );
     }
 
@@ -1312,7 +1352,7 @@ mod tests {
 
     #[test]
     fn identifies_environment_keys_by_complete_value_for_the_selected_provider() {
-        let mut provider: ProviderRecord = serde_json::from_value(serde_json::json!({
+        let provider: ProviderRecord = serde_json::from_value(serde_json::json!({
             "id": "custom-example", "kind": "custom", "name": "Example", "abbreviation": "EX", "tone": "gray",
             "environmentVariableName": "EXAMPLE_TOKEN",
             "keys": [
@@ -1323,48 +1363,50 @@ mod tests {
         use super::environment_variables::EnvironmentValue;
         let status = provider_environment_status(
             &provider,
-            |name| {
-                assert_eq!(name, "EXAMPLE_TOKEN");
-                Ok(Some(EnvironmentValue::Plain(
-                    "sample-second-0123".to_owned(),
-                )))
-            },
+            Some(EnvironmentValue::Plain("sample-second-0123".to_owned())),
             |key| Ok(format!("sample-{}-0123", key.secret_id)),
         )
         .unwrap();
         assert!(status.has_value);
         assert_eq!(status.matching_key_ids, ["second"]);
 
-        let status = provider_environment_status(
-            &provider,
-            |_| Ok(None),
-            |_| panic!("read a credential when the environment variable does not exist"),
-        )
+        let status = provider_environment_status(&provider, None, |_| {
+            panic!("read a credential when the environment variable does not exist")
+        })
         .unwrap();
         assert!(!status.has_value);
         assert!(status.matching_key_ids.is_empty());
 
-        let status = provider_environment_status(
-            &provider,
-            |_| Ok(Some(EnvironmentValue::Other)),
-            |_| panic!("read a credential for a non-string registry value"),
-        )
+        let status = provider_environment_status(&provider, Some(EnvironmentValue::Other), |_| {
+            panic!("read a credential for a non-string registry value")
+        })
         .unwrap();
         assert!(status.has_value);
         assert!(status.matching_key_ids.is_empty());
 
-        provider.environment_variable_name = None;
-        let status = provider_environment_status(
-            &provider,
-            |_| panic!("read an environment variable for an unconfigured provider"),
-            |_| panic!("read a credential for an unconfigured provider"),
-        )
-        .unwrap();
-        assert!(!status.has_value);
-        assert!(status.matching_key_ids.is_empty());
         assert_eq!(
             command_error_code("无法读取 Windows 用户环境变量"),
             "ENVIRONMENT_READ_FAILED"
+        );
+        assert_eq!(
+            command_error_code("无法连接 systemd 用户会话"),
+            "ENVIRONMENT_SESSION_UNAVAILABLE"
+        );
+        assert_eq!(
+            command_error_code("无法读取 Linux 用户环境变量"),
+            "ENVIRONMENT_READ_FAILED"
+        );
+        assert_eq!(
+            command_error_code("无法写入 Linux 用户环境变量"),
+            "ENVIRONMENT_WRITE_FAILED"
+        );
+        assert_eq!(
+            command_error_code("无法移除 Linux 用户环境变量"),
+            "ENVIRONMENT_REMOVE_FAILED"
+        );
+        assert_eq!(
+            command_error_code("无法回滚 Linux 用户环境变量"),
+            "ENVIRONMENT_ROLLBACK_FAILED"
         );
     }
 
@@ -2200,8 +2242,20 @@ async fn create_api_key(
     if input.value.trim().is_empty() {
         return Err("API Key 不能为空".into());
     }
-    let _guard = DATA_WRITE_LOCK.lock().await;
-    let mut data = load_data(&app)?;
+    let guard = DATA_WRITE_LOCK.lock().await;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        create_api_key_with_data(&app, input)
+    })
+    .await
+    .map_err(|_| CommandError::from_code("KEYRING_UNAVAILABLE"))?
+}
+
+fn create_api_key_with_data(
+    app: &tauri::AppHandle,
+    input: CreateKeyInput,
+) -> Result<ApiKeySummary, CommandError> {
+    let mut data = load_data(app)?;
     let provider = data
         .providers
         .iter_mut()
@@ -2209,9 +2263,6 @@ async fn create_api_key(
         .ok_or("未找到供应商")?;
     let validation_supported = key_validation_spec(provider).is_some();
     let id = format!("key-{}", now());
-    keyring_entry(&id)?
-        .set_password(input.value.trim())
-        .map_err(|e| format!("无法写入系统密钥库：{e}"))?;
     let key = ApiKeyRecord {
         id: id.clone(),
         provider_id: input.provider_id,
@@ -2225,11 +2276,45 @@ async fn create_api_key(
         .into(),
         check_error_code: None,
     };
-    let result = key_summary(&key)?;
+    let value = input.value.trim();
+    let result = key_summary_with_value(&key, value);
     provider.keys.push(key);
-    save_data(&app, &data)?;
-    let _ = append_log(&app, "INFO", "api_key_created", "success");
+    save_new_key(&result.id, value, || save_data(app, &data))?;
+    let _ = append_log(app, "INFO", "api_key_created", "success");
     Ok(result)
+}
+
+#[cfg(target_os = "linux")]
+use linux_keyring::save_new_key;
+
+#[cfg(not(target_os = "linux"))]
+fn save_new_key(
+    secret_id: &str,
+    value: &str,
+    save_metadata: impl FnOnce() -> Result<(), String>,
+) -> Result<(), CommandError> {
+    let entry = keyring_entry(secret_id)?;
+    entry
+        .set_password(value)
+        .map_err(|_| CommandError::from_code("KEYRING_WRITE_FAILED"))?;
+    commit_new_key(save_metadata, || entry.delete_credential().is_ok())
+}
+
+fn commit_new_key(
+    save_metadata: impl FnOnce() -> Result<(), String>,
+    delete_credential: impl FnOnce() -> bool,
+) -> Result<(), CommandError> {
+    if let Err(error) = save_metadata() {
+        if !delete_credential() {
+            diagnostics::record(
+                "ERROR",
+                "credential_rollback_failed",
+                "reason=keyring_delete_failed",
+            );
+        }
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2314,7 +2399,7 @@ async fn set_api_key_environment_variable(
     variable_name: Option<String>,
     confirmed_overwrite_name: Option<String>,
 ) -> Result<EnvironmentWriteResult, CommandError> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         let guard = DATA_WRITE_LOCK.lock().await;
         let mut data = load_data(&app)?;
@@ -2342,7 +2427,7 @@ async fn set_api_key_environment_variable(
         environment_variables::validate_name(&name)?;
         let secret = key_value(key)?;
         let saved_name = name.clone();
-        let (result, changed) = environment_variables::write(
+        let (result, _changed) = environment_variables::write(
             name,
             &secret,
             confirmed_overwrite_name.as_deref(),
@@ -2353,15 +2438,17 @@ async fn set_api_key_environment_variable(
                 }
                 Ok(())
             },
-        )?;
+        )
+        .await?;
         drop(secret);
         drop(guard);
-        if changed {
+        #[cfg(windows)]
+        if _changed {
             environment_variables::notify_change();
         }
         Ok(result)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (
             app,
@@ -2381,7 +2468,7 @@ async fn remove_api_key_environment_variable(
     key_id: String,
     variable_name: String,
 ) -> Result<(), CommandError> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         let guard = DATA_WRITE_LOCK.lock().await;
         let data = load_data(&app)?;
@@ -2391,23 +2478,24 @@ async fn remove_api_key_environment_variable(
             .find(|provider| provider.id == provider_id)
             .ok_or("未找到供应商")?;
         let name = provider_environment_variable_name(provider)
-            .filter(|name| name.eq_ignore_ascii_case(&variable_name))
-            .ok_or("Windows 用户环境变量已被其他程序修改")?;
+            .filter(|name| environment_variables::same_name(name, &variable_name))
+            .ok_or("用户环境变量已被其他程序修改")?;
         let key = provider
             .keys
             .iter()
             .find(|key| key.id == key_id)
             .ok_or("未找到 API Key")?;
         let secret = key_value(key)?;
-        let removed = environment_variables::remove(name, &secret)?;
+        let _removed = environment_variables::remove(name, &secret).await?;
         drop(secret);
         drop(guard);
-        if removed {
+        #[cfg(windows)]
+        if _removed {
             environment_variables::notify_change();
         }
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (app, provider_id, key_id, variable_name);
         Err("当前平台或供应商不支持写入环境变量".into())
@@ -2419,7 +2507,7 @@ async fn get_provider_environment_status(
     app: tauri::AppHandle,
     provider_id: String,
 ) -> Result<ProviderEnvironmentStatus, CommandError> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         let _guard = DATA_WRITE_LOCK.lock().await;
         let data = load_data(&app)?;
@@ -2428,9 +2516,13 @@ async fn get_provider_environment_status(
             .iter()
             .find(|provider| provider.id == provider_id)
             .ok_or("未找到供应商")?;
-        provider_environment_status(provider, environment_variables::read, key_value)
+        let Some(name) = provider_environment_variable_name(provider) else {
+            return Ok(ProviderEnvironmentStatus::default());
+        };
+        let value = environment_variables::read(name).await?;
+        provider_environment_status(provider, value, key_value)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (app, provider_id);
         Ok(ProviderEnvironmentStatus::default())

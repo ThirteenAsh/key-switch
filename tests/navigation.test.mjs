@@ -29,7 +29,7 @@ async function loadModule(path, dependencies) {
 function provider(id, name = id) {
   return {
     id, name, abbreviation: id, tone: "gray", kind: "custom",
-    environmentVariableName: null, environmentVariableSupported: true,
+    environmentVariableName: null, environmentVariableScope: "windowsUser",
     validation: { mode: "none" }, validationSupported: false, keys: [],
   };
 }
@@ -205,4 +205,18 @@ test("设置入口重定向到通用，各分类均支持独立路由和返回�
   }
   await router.push("/");
   assert.equal(router.currentRoute.value.name, "dashboard");
+});
+
+test("密钥库授权取消、拒绝访问及服务不可用均显示各语言的原因", async () => {
+  for (const locale of ["zh-CN", "zh-TW", "en-US", "ja-JP"]) {
+    const { default: messages } = await loadModule(`../src/i18n/messages/${locale}.ts`, {});
+    const { translateAppError } = await loadModule("../src/i18n/errors.ts", {
+      ".": { i18n: { global: { t: (key) => messages.errors[key.split(".")[1]] } } },
+    });
+    const unavailable = translateAppError({ code: "KEYRING_UNAVAILABLE" });
+    const cancelled = translateAppError({ code: "KEYRING_PROMPT_CANCELLED" });
+    const denied = translateAppError({ code: "KEYRING_ACCESS_DENIED" });
+    assert.ok(unavailable && cancelled && denied);
+    assert.equal(new Set([unavailable, cancelled, denied, messages.errors.unknown]).size, 4);
+  }
 });

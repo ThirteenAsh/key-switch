@@ -1,4 +1,5 @@
 export type KeyStatus = "valid" | "untested" | "invalid" | "unsupported" | "error" | "checking";
+export type EnvironmentVariableScope = "windowsUser" | "systemdUser";
 
 export type KeyCheckErrorCode =
   | "timeout"
@@ -32,7 +33,7 @@ export interface ProviderSummary {
   kind: "builtin" | "custom";
   platformUrl?: string;
   environmentVariableName: string | null;
-  environmentVariableSupported: boolean;
+  environmentVariableScope: EnvironmentVariableScope | null;
   validation: ProviderValidation;
   validationSupported: boolean;
   keys: ApiKeySummary[];

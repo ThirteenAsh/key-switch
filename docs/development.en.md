@@ -20,6 +20,8 @@ npm install
 npm run tauri:dev
 ```
 
+During development, Vite and Tauri default to `http://127.0.0.1:1420` to avoid resolving `localhost` to different loopback addresses.
+
 To work on the frontend only:
 
 ```bash
@@ -49,7 +51,7 @@ Changes to frontend/backend contracts, the settings file, or security-sensitive 
 
 ### Versioning and releases
 
-The current application version is `1.2.0`. Version changes must update `package.json`, root package versions in `package-lock.json`, `src-tauri/Cargo.toml`, the application entry in `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` including the Windows WiX version, all four README badges, and the default release workflow tag.
+The current application version is `1.2.1`. Version changes must update `package.json`, root package versions in `package-lock.json`, `src-tauri/Cargo.toml`, the application entry in `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` including the Windows WiX version, all four README badges, and the default release workflow tag.
 
 UI fallback versions come from `package.json`; Rust request headers use `CARGO_PKG_VERSION` instead of separate version strings. The running desktop version still comes from Tauri.
 
@@ -99,15 +101,22 @@ Runtime data is stored in Tauri's per-user application data directory:
 
 Provider and key metadata is written to a temporary file in the same directory and synced to disk before atomically replacing the data file.
 
-### Windows user environment variables
+### Linux credential store
 
-- The Windows key list offers **Set as environment variable**. Each provider uses one variable name, and switching keys replaces the value of that variable. Built-in names are defined by provider ID in `src-tauri/src/environment_variables.rs`. Claude and Anthropic share `ANTHROPIC_API_KEY`, and Gemini and AI Studio share `GEMINI_API_KEY`.
-- A variable name is optional when adding or editing a provider. With the field blank, built-in providers use their presets and custom providers ask for a name on their first write and remember it on success. Names can use 1 to 128 ASCII letters, digits, and underscores and must start with a letter or underscore. System-reserved names are blocked. Provider metadata stores the custom name in `environmentVariableName`. Older records without the field use the same defaults.
-- `create_provider` accepts an optional `environmentVariableName`. On update, omitting the field keeps the stored name and an empty string clears the custom name. Naming changes affect provider metadata only. Values already exported remain in the Windows user environment.
-- `set_api_key_environment_variable` takes the provider ID, key ID, optional variable name, and optional name whose replacement was confirmed. Rust validates key ownership, reads the full key from the credential store, and writes a string value under `HKEY_CURRENT_USER\Environment`. When the existing value differs, `overwriteRequired` prompts for confirmation. If saving the name fails, the app attempts to restore the previous value and type. Rollback failures are reported separately.
-- When opening a provider or updating its keys or environment variable, the dashboard reads the provider's Windows user variable through `get_provider_environment_status`. Rust compares the registry's plain string value with the complete credential values and returns whether the variable exists and which key IDs match. The matching terminal buttons have a solid blue background. Clicking a terminal button refreshes the status and opens the overwrite confirmation directly when a different value already exists.
-- Clicking an active terminal button opens a removal confirmation. `remove_api_key_environment_variable` rechecks the provider ID, key ID, and confirmed variable name, then compares and removes the matching user variable in one registry transaction. The credential and configured variable name remain available. A missing variable counts as success, and a changed value produces an error.
-- Rust serializes provider data writes so that a key check cannot overwrite a newly saved variable name with an older snapshot. After the value changes, the app broadcasts a Windows settings change. Restart the target app or terminal to read the new value. Windows stores the exported value independently, and it can be cleared in Windows user environment variable settings.
+- New keys are saved to the default Secret Service collection when it exists. The desktop shows a native unlock prompt if the collection is locked.
+- Only when `ReadAlias("default")` returns `/` does the app reuse a collection named `Key Switch` or create it on first use. The app creates it with an empty alias, preserving the system default setting. GNOME may show a native prompt to set a password for the collection.
+- Items in either collection use `service=com.app.key-switch` and `username=<Key ID>`. Existing keys can be read, updated, or deleted without migration.
+- List records are saved after the credential write succeeds. If saving the record fails, the app attempts to delete the new credential. If the user dismisses the native prompt, the store denies access, or Secret Service is unavailable, the save dialog shows the reason and allows a retry.
+
+### User environment variables
+
+- The Windows and Linux key lists offer **Set as environment variable**. Each provider uses one variable name, and switching keys replaces its value. Built-in providers use the preset in `src-tauri/src/environment_variables.rs` when added. You can change the name in the edit dialog. Claude and Anthropic share `ANTHROPIC_API_KEY`, and Gemini and AI Studio share `GEMINI_API_KEY`.
+- Custom providers accept an optional variable name when added or edited. The first write can still supply a name, which is remembered on success. Names use 1 to 128 ASCII letters, digits, and underscores and start with a letter or underscore. System-reserved names are blocked.
+- `create_provider` and `update_provider` accept an optional `environmentVariableName`. On update, omitting the field keeps the stored name and an empty string clears the custom name. Older records without the field use the defaults. Renaming only updates provider metadata.
+- `set_api_key_environment_variable` takes the provider ID, key ID, optional variable name, and optional name whose replacement was confirmed. Rust verifies ownership and reads the credential. When the existing value differs, it first returns `overwriteRequired`. Provider data writes are serialized, and the app attempts to restore the previous value if saving the name fails.
+- `get_provider_environment_status` returns whether the variable exists and which key IDs match. The dashboard refreshes the status when opening a provider, updating keys, or clicking a terminal button. Matching buttons have a solid blue background and open removal confirmation. A different existing value opens overwrite confirmation directly.
+- Windows stores variables under `HKEY_CURRENT_USER\\Environment` and compares names case-insensitively. Removal checks the full value and deletes it in a registry transaction. The app broadcasts settings changes after write or removal, and restarted processes read the new value.
+- Linux uses D-Bus to read and update the session environment of the [systemd user manager](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html). Names are case-sensitive. Removal matches the full name and value to preserve replacements made by another program. Values last while the user manager runs, and configured names persist. New processes started by that manager inherit the update. With a user D-Bus bus available, run `systemd-run --user --pty --wait bash` to start a shell with that environment.
 
 ### Application settings
 
@@ -200,7 +209,7 @@ Development rules:
 
 - Complete API Keys may only be read and handled by Rust. They must never enter logs, URLs, persistent DOM state, frontend Stores, `localStorage`, or `settings.json`.
 - List commands return masked values and non-sensitive metadata only. Secrets are stored in the system credential store.
-- Copying, decrypting, validation, and environment variable reads, writes, and removals happen in Rust, with plaintext lifetimes kept as short as practical. After user confirmation, a complete key can be saved in the current Windows user's environment. Programs that inherit that environment can read it. The value must stay out of command-line arguments, application data files, and logs.
+- Copying, decrypting, validation, and environment variable reads, writes, and removals happen in Rust. Keep plaintext lifetimes as short as practical. After user confirmation, a complete key can enter the Windows user environment or the Linux systemd user session. Processes that inherit that environment can read it. Keep complete keys out of command-line arguments, application data files, shell profiles, and logs.
 - External validation may only contact explicitly allowed provider endpoints and must enforce timeouts, response-size limits, and clear error categories.
 - The settings file stores non-sensitive preferences only. Review every new settings field for sensitivity.
 - Review `src-tauri/capabilities/` before adding a Tauri plugin or operating-system capability, and keep permissions minimal.

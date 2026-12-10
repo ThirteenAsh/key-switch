@@ -18,13 +18,12 @@ const { t } = useI18n();
 
 const emit = defineEmits<{
   close: [];
-  addBuiltin: [providerId: string, environmentVariableName?: string];
+  addBuiltin: [providerId: string];
   addCustom: [input: CustomProviderInput];
 }>();
 
 const mode = ref<"builtin" | "custom">("builtin");
 const selectedProviderId = ref("");
-const builtinEnvironmentVariableName = ref("");
 const customName = ref("");
 const customPlatformUrl = ref("");
 const customEnvironmentVariableName = ref("");
@@ -46,7 +45,6 @@ watch(() => props.open, (isOpen) => {
   if (!isOpen) return;
   error.value = "";
   selectedProviderId.value = "";
-  builtinEnvironmentVariableName.value = "";
   customName.value = "";
   customPlatformUrl.value = "";
   customEnvironmentVariableName.value = "";
@@ -61,7 +59,7 @@ function submitBuiltin() {
     error.value = t("providerDialog.errors.selectBuiltin");
     return;
   }
-  emit("addBuiltin", selectedProviderId.value, builtinEnvironmentVariableName.value.trim() || undefined);
+  emit("addBuiltin", selectedProviderId.value);
 }
 
 function submitCustom() {
@@ -175,25 +173,22 @@ function removeAvatar() {
           <!-- 窗口内容区：绝对尺寸锁定，零晃动零跳跃 -->
           <div class="dialog-body">
             <Transition name="tab-crossfade" mode="out-in">
-              <div v-if="mode === 'builtin'" key="builtin" class="tab-pane builtin-provider-pane">
-                <div class="provider-scroll-wrap">
-                  <div class="provider-option-grid">
-                    <button
-                      v-for="provider in availableProviders"
-                      :key="provider.id"
-                      class="provider-option"
-                      :class="{ selected: selectedProviderId === provider.id, configured: provider.configured }"
-                      :disabled="provider.configured"
-                      type="button"
-                      @click="selectedProviderId = provider.id; builtinEnvironmentVariableName = ''; error = ''"
-                    >
-                      <img :src="provider.logo" :alt="t('common.providerIconAlt', { name: provider.name })" />
-                      <span class="provider-title">{{ provider.name }}</span>
-                      <Check v-if="provider.configured" :size="13" :stroke-width="2.5" class="configured-check" :aria-label="t('providerDialog.configured')" />
-                    </button>
-                  </div>
+              <div v-if="mode === 'builtin'" key="builtin" class="tab-pane provider-scroll-wrap">
+                <div class="provider-option-grid">
+                  <button
+                    v-for="provider in availableProviders"
+                    :key="provider.id"
+                    class="provider-option"
+                    :class="{ selected: selectedProviderId === provider.id, configured: provider.configured }"
+                    :disabled="provider.configured"
+                    type="button"
+                    @click="selectedProviderId = provider.id; error = ''"
+                  >
+                    <img :src="provider.logo" :alt="t('common.providerIconAlt', { name: provider.name })" />
+                    <span class="provider-title">{{ provider.name }}</span>
+                    <Check v-if="provider.configured" :size="13" :stroke-width="2.5" class="configured-check" :aria-label="t('providerDialog.configured')" />
+                  </button>
                 </div>
-                <EnvironmentVariableNameField v-if="selectedProviderId" v-model="builtinEnvironmentVariableName" use-preset-when-empty />
               </div>
 
               <div v-else key="custom" class="tab-pane custom-provider-form">
@@ -414,9 +409,6 @@ function removeAvatar() {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
 }
-
-.builtin-provider-pane { display: flex; flex-direction: column; gap: 10px; padding-inline: 4px; }
-.builtin-provider-pane .provider-scroll-wrap { flex: 1; min-height: 0; }
 
 .provider-scroll-wrap::-webkit-scrollbar {
   width: 5px;

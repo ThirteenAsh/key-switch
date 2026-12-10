@@ -28,7 +28,7 @@ export const useDashboardStore = defineStore("dashboard", () => {
     catch (error) { loadError.value = error; throw error; }
     finally { loading.value = false; }
   }
-  async function addBuiltinProvider(id: string, locale: AppLocale, environmentVariableName?: string) {
+  async function addBuiltinProvider(id: string, locale: AppLocale) {
     const provider = builtinProviderCatalog.find((item) => item.id === id);
     if (!provider || providers.value.some((item) => item.id === id)) return false;
     providers.value.push(await createProvider({
@@ -39,7 +39,6 @@ export const useDashboardStore = defineStore("dashboard", () => {
       logo: provider.logo,
       kind: "builtin",
       platformUrl: provider.platformUrl,
-      environmentVariableName,
       validation: { mode: "none" },
     }));
     selectedProviderId.value = id;

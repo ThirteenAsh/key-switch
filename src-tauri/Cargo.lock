@@ -2276,13 +2276,15 @@ dependencies = [
 
 [[package]]
 name = "key-switch"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
+ "gio",
  "hyper-util",
  "keyring",
  "regex",
  "reqwest",
+ "secret-service",
  "serde",
  "serde_json",
  "tauri",
@@ -2296,6 +2298,7 @@ dependencies = [
  "windows-registry",
  "windows-result 0.4.1",
  "windows-sys 0.61.2",
+ "zbus",
 ]
 
 [[package]]
