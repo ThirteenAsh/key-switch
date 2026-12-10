@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>A lightweight and secure local API Key management desktop app</strong><br />
-  Manage API Keys from different providers, record usage notes, check availability, and copy keys securely when needed.
+  Manage API Keys from different providers, record usage notes, check availability, copy keys when needed, and set them as environment variables with one click.
 </p>
 
 <p align="center">
@@ -31,9 +31,9 @@
 
 ## Overview
 
-*Are you tired of losing access to an API Key after creating it for the first time, or having keys scattered across different providers and difficult to find?*
+*Are you tired of losing access to an API Key after creating it, searching for keys scattered across different providers, or manually setting API Keys as environment variables during development?*
 
-Key Switch is a local API Key management desktop app for managing keys from different providers, recording usage notes, checking availability, and securely copying keys when needed.
+Key Switch is a local API Key management desktop app for managing keys from different providers, recording usage notes, checking availability, copying keys when needed, and setting them as environment variables with one click.
 
 Select a provider in the left sidebar and manage its Keys on the right, with drag ordering and Key search. Settings are grouped into General, Data & logs, and About, with four interface languages and light, dark, or system themes.
 
@@ -47,6 +47,9 @@ Select a provider in the left sidebar and manage its Keys on the right, with dra
 
 [Read the development guide](./development.en.md)
 
+#### User Guide
+
+[Read the user guide](https://bytecraft.com.cn/articles/76)
 
 #### License and Help
 
